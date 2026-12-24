@@ -9,8 +9,12 @@
     1. Build Tools  (build-mcp, порт 8086)  - файлы в Projects, сборка .exe, сайты, документы
     2. Браузер и медиа                     - Playwright/Chromium, ffmpeg, yt-dlp, faster-whisper (включает модуль 1)
     3. Локальный голос (порт 8087)         - Piper (dmitri, irina) + faster-whisper
-    4. Vision-модель                       - Qwen3-VL-8B-Instruct-Q6_K + mmproj-F16 (~7,9 ГБ)
-    5. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
+    4. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
+
+  База сама включает зрение Basalt: модели .basalt (например, Qwen4-35B-A3B-NVFP4) запускаются
+  с --vision dynamic, а в <Root>\Engines\Basalt\bin кладутся общие библиотеки FFmpeg 9.1.
+  Поэтому основная модель сама понимает фото и видео, и отдельная vision-модель не нужна.
+  Параметр -WithVisionModel оставлен только для совместимости и ничего не устанавливает.
 
   Без параметров установщик показывает меню на русском. Для автоматической установки
   используйте -Preset или флаги модулей (тогда меню не показывается).
@@ -33,7 +37,7 @@
   Не скачивать движки базы (llama-swap, aria2, Basalt, llama.cpp).
 
 .PARAMETER SkipModelDownload
-  Не скачивать большие файлы модулей: Vision-модель и Flux.1 Schnell.
+  Не скачивать большой файл модуля ComfyUI: Flux.1 Schnell.
 
 .PARAMETER InstallOfficeLibs
   Ставить библиотеки Python для .exe, презентаций, Word, Excel, PDF и графиков (вместе с модулем Build Tools).
@@ -64,7 +68,7 @@ param(
     [switch]$WithBuildTools,
     [switch]$WithBrowserMedia,
     [switch]$WithVoice,
-    [switch]$WithVisionModel,
+    [switch]$WithVisionModel,   # устарел: зрение уже встроено в Basalt (--vision dynamic); параметр ничего не делает
     [switch]$WithComfyUI,
     [switch]$NonInteractive,
     [switch]$SkipDownloads,
@@ -94,7 +98,7 @@ if (-not (Test-Path $FilesDir)) {
 }
 
 # ================================================================ Выбор модулей
-$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Vision = $false; Comfy = $false }
+$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false }
 
 function Read-YesNo([string]$Question, [bool]$Default) {
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
@@ -109,9 +113,9 @@ function Read-YesNo([string]$Question, [bool]$Default) {
 
 function Set-Preset([string]$p) {
     switch ($p) {
-        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Vision = $false; $sel.Comfy = $false }
-        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Vision = $true;  $sel.Comfy = $false }
-        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Vision = $true;  $sel.Comfy = $true }
+        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false }
+        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false }
+        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true }
     }
 }
 
@@ -121,7 +125,7 @@ function Show-ModuleMenu {
     Write-Host "Open WebUI + SearXNG (чат и поиск в интернете), aria2, Start-AI.bat / Stop-AI.bat." -ForegroundColor Cyan
     Write-Host ""
     Write-Host "  1. База            - только чат с моделями и поиск в интернете"
-    Write-Host "  2. Рекомендуемая   - база + инструменты, браузер и медиа, голос, vision-модель (БЕЗ ComfyUI)"
+    Write-Host "  2. Рекомендуемая   - база + инструменты, браузер и медиа, голос (БЕЗ ComfyUI)"
     Write-Host "  3. Полная          - всё, включая ComfyUI для генерации картинок (+20-25 ГБ)"
     Write-Host "  4. Выбрать модули вручную"
     Write-Host ""
@@ -140,27 +144,24 @@ function Show-ModuleMenu {
             $sel.Build   = Read-YesNo "Модуль 1 - Build Tools: файлы в Projects, сборка .exe, сайты, презентации/Word/Excel/PDF (порт 8086, ~0,3 ГБ)?" $true
             $sel.Browser = Read-YesNo "Модуль 2 - Браузер и медиа: открывать сайты, скриншоты, ffmpeg, yt-dlp, расшифровка аудио/видео (~1,5 ГБ; включает модуль 1)?" $true
             $sel.Voice   = Read-YesNo "Модуль 3 - Локальный голос: озвучка на русском (Piper: dmitri, irina) и распознавание речи (порт 8087, ~1 ГБ, работает на процессоре)?" $true
-            $sel.Vision  = Read-YesNo "Модуль 4 - Vision-модель Qwen3-VL-8B: понимание фото и скриншотов (~7,9 ГБ на диске, ~8-9 ГБ видеопамяти)?" $true
-            $sel.Comfy   = Read-YesNo "Модуль 5 - ComfyUI + Flux.1 Schnell: генерация картинок из чата (~20-25 ГБ, рекомендуется 16 ГБ видеопамяти)?" $false
+            $sel.Comfy   = Read-YesNo "Модуль 4 - ComfyUI + Flux.1 Schnell: генерация картинок из чата (~20-25 ГБ, рекомендуется 16 ГБ видеопамяти)?" $false
         }
     }
 }
 
-$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithVisionModel -or $WithComfyUI
+$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI
 if ($Preset) {
     Set-Preset $Preset
     if ($anyFlag) {
         if ($WithBuildTools)   { $sel.Build = $true }
         if ($WithBrowserMedia) { $sel.Browser = $true }
         if ($WithVoice)        { $sel.Voice = $true }
-        if ($WithVisionModel)  { $sel.Vision = $true }
         if ($WithComfyUI)      { $sel.Comfy = $true }
     }
 } elseif ($anyFlag) {
     if ($WithBuildTools)   { $sel.Build = $true }
     if ($WithBrowserMedia) { $sel.Browser = $true }
     if ($WithVoice)        { $sel.Voice = $true }
-    if ($WithVisionModel)  { $sel.Vision = $true }
     if ($WithComfyUI)      { $sel.Comfy = $true }
 } elseif ($NonInteractive) {
     Set-Preset 'Recommended'
@@ -176,7 +177,6 @@ $prev = [ordered]@{
     Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
     Browser = (Test-Path "$Root\Tools\build-mcp\.browser-media")
     Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
-    Vision  = (Test-Path "$Root\Models\GGUF\Qwen3-VL-8B-Instruct\Qwen3-VL-8B-Instruct-Q6_K.gguf")
     Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
 }
 $eff = [ordered]@{}
@@ -190,8 +190,8 @@ Write-Host "  База (всегда)                     да"
 Write-Host ("  1. Build Tools (порт 8086)        " + (YesNo $sel.Build))
 Write-Host ("  2. Браузер и медиа                " + (YesNo $sel.Browser))
 Write-Host ("  3. Локальный голос (порт 8087)    " + (YesNo $sel.Voice))
-Write-Host ("  4. Vision-модель (~7,9 ГБ)        " + (YesNo $sel.Vision))
-Write-Host ("  5. ComfyUI + Flux.1 Schnell       " + (YesNo $sel.Comfy))
+Write-Host ("  4. ComfyUI + Flux.1 Schnell       " + (YesNo $sel.Comfy))
+if ($WithVisionModel) { Info "-WithVisionModel больше не нужен: основная модель .basalt на Basalt уже понимает фото и видео (--vision dynamic). Отдельная vision-модель не скачивается." }
 $kept = @($sel.Keys | Where-Object { $prev[$_] -and -not $sel[$_] })
 if ($kept.Count -gt 0) { Info ("Ранее установленные модули сохраняются: " + ($kept -join ', ')) }
 
@@ -212,7 +212,6 @@ $dirs = @(
 if ($eff.Build)   { $dirs += "$Root\Tools\build-mcp" }
 if ($eff.Browser) { $dirs += "$Root\Tools\media" }
 if ($eff.Voice)   { $dirs += "$Root\Tools\voice-server\voices" }
-if ($eff.Vision)  { $dirs += "$Root\Models\GGUF\Qwen3-VL-8B-Instruct" }
 if ($eff.Comfy)   { $dirs += "$Root\Tools\ComfyUI" }
 foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 Ok "Папки готовы"
@@ -519,6 +518,42 @@ if (Test-Path "$Root\Engines\Basalt\bin\basalt.exe") {
         }
     }
 
+    Step "Basalt: общие библиотеки FFmpeg 9.1 для зрения (фото и видео, --vision dynamic)"
+    $ffDllPatterns = @('avformat-*.dll', 'avcodec-*.dll', 'avutil-*.dll', 'swscale-*.dll', 'swresample-*.dll', 'avfilter-*.dll', 'avdevice-*.dll')
+    $ffMissing = @($ffDllPatterns | Where-Object { -not (Get-ChildItem -Path $basaltBin -Filter $_ -File -ErrorAction SilentlyContinue | Select-Object -First 1) })
+    if ($ffMissing.Count -eq 0) { Ok "Уже есть" }
+    elseif ($SkipDownloads) { Warn "Пропущено (-SkipDownloads). Без этих DLL Basalt не сможет понимать фото и видео." }
+    else {
+        try {
+            $zip = Join-Path $dlDir 'ffmpeg-shared.zip'
+            $urls = @(
+                'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip',
+                'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip'
+            )
+            $got = $false
+            foreach ($u in $urls) {
+                try { Get-File $u $zip; $got = $true; break } catch { Warn "Не удалось скачать $u" }
+            }
+            if (-not $got) { throw "не удалось скачать общую (shared) сборку FFmpeg" }
+            $tmp = Join-Path $dlDir 'ffmpeg-shared'
+            if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+            Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+            $copied = @()
+            foreach ($pat in $ffDllPatterns) {
+                $src = Get-ChildItem -Path $tmp -Filter $pat -File -Recurse | Where-Object { $_.DirectoryName -match '\\bin$' } | Select-Object -First 1
+                if (-not $src) { $src = Get-ChildItem -Path $tmp -Filter $pat -File -Recurse | Select-Object -First 1 }
+                if ($src) { Copy-Item -LiteralPath $src.FullName -Destination $basaltBin -Force; $copied += $src.Name }
+            }
+            Remove-Item $tmp -Recurse -Force
+            $ffMissing = @($ffDllPatterns | Where-Object { -not (Get-ChildItem -Path $basaltBin -Filter $_ -File -ErrorAction SilentlyContinue | Select-Object -First 1) })
+            if ($ffMissing.Count -gt 0) { throw ("в архиве не найдены: " + ($ffMissing -join ', ')) }
+            Ok ("Скопированы в " + $basaltBin + ": " + ($copied -join ', '))
+        } catch {
+            Warn "Не удалось установить библиотеки FFmpeg для зрения Basalt: $($_.Exception.Message)"
+            Warn "Скачайте 'ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip' со страницы https://github.com/BtbN/FFmpeg-Builds/releases и скопируйте из его папки bin файлы avformat-*.dll, avcodec-*.dll, avutil-*.dll, swscale-*.dll, swresample-*.dll, avfilter-*.dll, avdevice-*.dll в $basaltBin"
+        }
+    }
+
     Step "Basalt: Python-окружение (uv sync)"
     if (Test-Path "$Root\Engines\Basalt\.venv\Scripts\python.exe") { Ok "Уже создано" }
     else {
@@ -638,25 +673,9 @@ if ($sel.Voice) {
     Step "Модуль 3 - Локальный голос: уже установлен, оставляю как есть"
 }
 
-# ---------------------------------------------------------------- 8. Модуль 4: vision-модель
-if ($sel.Vision) {
-    Step "Модуль 4 - Vision-модель Qwen3-VL-8B-Instruct (понимание фото и скриншотов)"
-    if ($SkipModelDownload) {
-        Info "Пропущено (-SkipModelDownload). Скачать позже:"
-        Info "  scripts\download-model.ps1 -Repo unsloth/Qwen3-VL-8B-Instruct-GGUF -File Qwen3-VL-8B-Instruct-Q6_K.gguf -SubDir Qwen3-VL-8B-Instruct"
-        Info "  scripts\download-model.ps1 -Repo unsloth/Qwen3-VL-8B-Instruct-GGUF -File mmproj-F16.gguf -SubDir Qwen3-VL-8B-Instruct"
-    } else {
-        $vdir = "$Root\Models\GGUF\Qwen3-VL-8B-Instruct"
-        [void](Get-BigFile 'https://huggingface.co/unsloth/Qwen3-VL-8B-Instruct-GGUF/resolve/main/Qwen3-VL-8B-Instruct-Q6_K.gguf' $vdir 'Qwen3-VL-8B-Instruct-Q6_K.gguf' 6000000000)
-        [void](Get-BigFile 'https://huggingface.co/unsloth/Qwen3-VL-8B-Instruct-GGUF/resolve/main/mmproj-F16.gguf' $vdir 'mmproj-F16.gguf' 1000000000)
-    }
-} elseif ($prev.Vision) {
-    Step "Модуль 4 - Vision-модель: уже скачана, оставляю как есть"
-}
-
-# ---------------------------------------------------------------- 9. Модуль 5: ComfyUI
+# ---------------------------------------------------------------- 8. Модуль 4: ComfyUI
 if ($sel.Comfy) {
-    Step "Модуль 5 - ComfyUI + Flux.1 Schnell (генерация картинок, порт 8188)"
+    Step "Модуль 4 - ComfyUI + Flux.1 Schnell (генерация картинок, порт 8188)"
     $comfy = "$Root\Tools\ComfyUI"
     try {
         if (Test-Path "$comfy\main.py") { Ok "ComfyUI уже скачан" }
@@ -707,7 +726,7 @@ if ($sel.Comfy) {
         [void](Get-BigFile 'https://huggingface.co/Comfy-Org/flux1-schnell/resolve/main/flux1-schnell-fp8.safetensors' $ckpt 'flux1-schnell-fp8.safetensors' 17000000000)
     }
 } elseif ($prev.Comfy) {
-    Step "Модуль 5 - ComfyUI: уже установлен, обновляю только файлы запуска"
+    Step "Модуль 4 - ComfyUI: уже установлен, обновляю только файлы запуска"
     foreach ($f in 'Start-ComfyUI.bat', 'Stop-ComfyUI.bat', 'flux1-schnell-openwebui-workflow.json') {
         Copy-Item -LiteralPath "$FilesDir\Tools\ComfyUI\$f" -Destination "$Root\Tools\ComfyUI\$f" -Force
     }
@@ -717,7 +736,6 @@ if ($sel.Comfy) {
 $eff.Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
 $eff.Browser = ($eff.Build -and (Test-Path "$Root\Tools\build-mcp\.browser-media"))
 $eff.Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
-$eff.Vision  = (Test-Path "$Root\Models\GGUF\Qwen3-VL-8B-Instruct\Qwen3-VL-8B-Instruct-Q6_K.gguf")
 $eff.Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
 
 # ---------------------------------------------------------------- 10. Автонастройка Open WebUI (docker-compose.yml)
@@ -867,8 +885,7 @@ Write-Host "  База: Open WebUI + SearXNG, llama-swap, Basalt, llama-server"
 if ($eff.Build)   { Write-Host "  1. Build Tools (порт 8086)" }
 if ($eff.Browser) { Write-Host "  2. Браузер и медиа (Playwright, ffmpeg, yt-dlp, faster-whisper)" }
 if ($eff.Voice)   { Write-Host "  3. Локальный голос (порт 8087)" }
-if ($eff.Vision)  { Write-Host "  4. Vision-модель Qwen3-VL-8B-Instruct-Q6_K" }
-if ($eff.Comfy)   { Write-Host "  5. ComfyUI + Flux.1 Schnell (порт 8188)" }
+if ($eff.Comfy)   { Write-Host "  4. ComfyUI + Flux.1 Schnell (порт 8188)" }
 Write-Host ""
 Write-Host "Автонастройка Open WebUI (через docker-compose.yml):" -ForegroundColor Cyan
 Write-Host "  [авто] Подключение к моделям: http://host.docker.internal:8085/v1, ключ local; Ollama выключена"
