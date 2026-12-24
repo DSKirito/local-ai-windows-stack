@@ -8,6 +8,17 @@
   Если aria2c нет, используется встроенный curl.exe (тоже с докачкой).
   После загрузки автоматически запускается Router\sync-models.ps1.
 
+  В скрипт встроен список проверенных моделей. Показать его: -List
+  Скачать модель из списка по короткому имени: -Model <имя>
+
+.EXAMPLE
+  # Показать список моделей с короткими именами, размерами и командами:
+  powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -List
+
+.EXAMPLE
+  # Скачать модель из списка по короткому имени:
+  powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Model qwen4
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Repo da-z/Qwen4-35B-A3B-Uncensored-NVFP4-Basalt -File Qwen4-35B-A3B-Uncensored-NVFP4.basalt
 
@@ -28,7 +39,9 @@ param(
     [string]$Root = 'C:\AI',
     [string]$SubDir = '',
     [ValidateSet('auto', 'basalt', 'gguf')]
-    [string]$Type = 'auto'
+    [string]$Type = 'auto',
+    [string]$Model = '',
+    [switch]$List
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,10 +49,62 @@ $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $Root = $Root.TrimEnd('\')
 
+# ---- Каталог проверенных моделей (репозитории и файлы сверены с Hugging Face) ----
+# SizeGb - размер файла в ГБ, как его показывает Windows (ГиБ).
+$Catalog = @(
+    [pscustomobject]@{ Name = 'qwen4';             Group = 'Basalt (NVIDIA RTX 50xx)'; Vram = '16 ГБ'; SizeGb = 32.0; Repo = 'jesdga/Qwen4-35B-A3B-Basalt';                    File = 'Qwen4-35B-A3B-NVFP4.basalt';                    About = 'Рекомендуемая основная: быстрая MoE, умная, понимает фото и видео' }
+    [pscustomobject]@{ Name = 'qwen4-uncensored';  Group = 'Basalt (NVIDIA RTX 50xx)'; Vram = '16 ГБ'; SizeGb = 32.0; Repo = 'da-z/Qwen4-35B-A3B-Uncensored-NVFP4-Basalt';     File = 'Qwen4-35B-A3B-Uncensored-NVFP4.basalt';         About = 'Та же Qwen4, но без фильтров отказа: отвечает свободнее' }
+    [pscustomobject]@{ Name = 'qwen4-abliterated'; Group = 'Basalt (NVIDIA RTX 50xx)'; Vram = '16 ГБ'; SizeGb = 32.0; Repo = 'SC117/Qwen4-35B-A3B-abliterated-Basalt';         File = 'Qwen4-35B-A3B-abliterated-NVFP4.basalt';        About = 'Qwen4 с убранными отказами другим способом (abliterated)' }
+    [pscustomobject]@{ Name = 'qwen3-8b';          Group = 'GGUF, 8 ГБ видеопамяти';   Vram = '8 ГБ';  SizeGb = 4.7;  Repo = 'unsloth/Qwen3-8B-GGUF';                          File = 'Qwen3-8B-Q4_K_M.gguf';                          About = 'Компактная модель на каждый день, хорошо знает русский' }
+    [pscustomobject]@{ Name = 'llama31-8b';        Group = 'GGUF, 8 ГБ видеопамяти';   Vram = '8 ГБ';  SizeGb = 4.6;  Repo = 'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF';      File = 'Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf';        About = 'Лёгкий чат, лучше всего на английском' }
+    [pscustomobject]@{ Name = 'gemma3-12b';        Group = 'GGUF, 12 ГБ видеопамяти';  Vram = '12 ГБ'; SizeGb = 6.8;  Repo = 'unsloth/gemma-3-12b-it-GGUF';                    File = 'gemma-3-12b-it-Q4_K_M.gguf';                    About = 'Аккуратные тексты и пересказы от Google' }
+    [pscustomobject]@{ Name = 'qwen3-14b';         Group = 'GGUF, 12 ГБ видеопамяти';  Vram = '12 ГБ'; SizeGb = 8.4;  Repo = 'unsloth/Qwen3-14B-GGUF';                         File = 'Qwen3-14B-Q4_K_M.gguf';                         About = 'Заметно умнее 8B, хороший баланс качества и размера' }
+    [pscustomobject]@{ Name = 'qwen3-14b-abliterated'; Group = 'GGUF, 12 ГБ видеопамяти'; Vram = '12 ГБ'; SizeGb = 8.4; Repo = 'bartowski/huihui-ai_Qwen3-14B-abliterated-GGUF'; File = 'huihui-ai_Qwen3-14B-abliterated-Q4_K_M.gguf'; About = 'Qwen3 14B без фильтров отказа (GGUF)' }
+    [pscustomobject]@{ Name = 'mistral-small-24b'; Group = 'GGUF, 16 ГБ видеопамяти';  Vram = '16 ГБ'; SizeGb = 13.3; Repo = 'unsloth/Mistral-Small-24B-Instruct-2501-GGUF';   File = 'Mistral-Small-24B-Instruct-2501-Q4_K_M.gguf';   About = 'Крупная модель для текстов и диалогов' }
+    [pscustomobject]@{ Name = 'qwen3-30b-a3b';     Group = 'GGUF, 16 ГБ видеопамяти';  Vram = '16 ГБ'; SizeGb = 17.3; Repo = 'unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF';       File = 'Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf';       About = 'Быстрая MoE для тех, у кого нет RTX 50xx (часть может уйти в RAM)' }
+    [pscustomobject]@{ Name = 'qwen3-30b-a3b-q3';  Group = 'GGUF, 16 ГБ видеопамяти';  Vram = '16 ГБ'; SizeGb = 13.7; Repo = 'unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF';       File = 'Qwen3-30B-A3B-Instruct-2507-Q3_K_M.gguf';       About = 'Та же MoE, но сильнее сжата: легче помещается в 16 ГБ' }
+    [pscustomobject]@{ Name = 'qwen3-coder-30b';   Group = 'GGUF, 16-24 ГБ';           Vram = '16-24 ГБ'; SizeGb = 17.3; Repo = 'unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF';  File = 'Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf';      About = 'Быстрая MoE для программирования' }
+    [pscustomobject]@{ Name = 'qwen3-32b';         Group = 'GGUF, 24 ГБ видеопамяти';  Vram = '24 ГБ'; SizeGb = 18.4; Repo = 'unsloth/Qwen3-32B-GGUF';                         File = 'Qwen3-32B-Q4_K_M.gguf';                         About = 'Крупная плотная модель: качественные рассуждения и тексты' }
+    [pscustomobject]@{ Name = 'qwen25-coder-32b';  Group = 'GGUF, 24 ГБ видеопамяти';  Vram = '24 ГБ'; SizeGb = 18.5; Repo = 'bartowski/Qwen2.5-Coder-32B-Instruct-GGUF';      File = 'Qwen2.5-Coder-32B-Instruct-Q4_K_M.gguf';        About = 'Сильный программист, хорошо пишет код' }
+)
+
+function Show-Catalog {
+    Write-Host ""
+    Write-Host "Проверенные модели. Скачать: .\scripts\download-model.ps1 -Model <имя>" -ForegroundColor Cyan
+    $group = ''
+    foreach ($m in $Catalog) {
+        if ($m.Group -ne $group) {
+            $group = $m.Group
+            Write-Host ""
+            Write-Host "  $group" -ForegroundColor Yellow
+        }
+        Write-Host ("    {0,-24} {1,6:N1} ГБ   {2}" -f $m.Name, $m.SizeGb, $m.About)
+    }
+    Write-Host ""
+    Write-Host "Пример: powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Model qwen4"
+    Write-Host "Модели Basalt работают только на NVIDIA RTX 50xx. Модели GGUF работают и на других видеокартах."
+    Write-Host ""
+}
+
+if ($List) { Show-Catalog; exit 0 }
+
+if ($Model) {
+    $pick = $Catalog | Where-Object { $_.Name -eq $Model.Trim().ToLower() } | Select-Object -First 1
+    if (-not $pick) {
+        Write-Host "Модель '$Model' не найдена в списке." -ForegroundColor Yellow
+        Show-Catalog
+        exit 1
+    }
+    $Repo = $pick.Repo
+    $File = $pick.File
+    $Url = ''
+    Write-Host ("Выбрана модель: {0} - {1}" -f $pick.Name, $pick.About) -ForegroundColor Cyan
+}
+
 if (-not $Url) {
     if (-not $Repo -or -not $File) {
-        Write-Host "Укажите -Repo и -File, либо -Url." -ForegroundColor Yellow
-        Write-Host "Пример: .\download-model.ps1 -Repo da-z/Qwen4-35B-A3B-Uncensored-NVFP4-Basalt -File Qwen4-35B-A3B-Uncensored-NVFP4.basalt"
+        Write-Host "Укажите -Model <имя>, либо -Repo и -File, либо -Url." -ForegroundColor Yellow
+        Show-Catalog
         exit 1
     }
     $Repo = $Repo.Trim('/')
