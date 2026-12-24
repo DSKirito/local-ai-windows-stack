@@ -9,6 +9,7 @@ Environment variables (optional):
   BUILD_MCP_PORT  - port (default: 8086)
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,12 +34,12 @@ MAX_LIST_ENTRIES = 1000
 MAX_TIMEOUT = 1800
 
 app = FastAPI(
-    title="Local Build Tools",
+    title=f"Local Build Tools ({ROOT_LABEL})",
     version="1.1.0",
     description=(
         f"Tools to create, read and delete files in the Windows workspace {ROOT_LABEL} "
-        "and to run build commands (dotnet, python, pyinstaller, node, npm, git) there, "
-        "for writing programs, websites, documents, presentations and building standalone .exe files."
+        "and to run build commands (dotnet, python, pyinstaller, node, npm, git, ffmpeg, yt-dlp) there, "
+        "for writing programs and building standalone .exe files."
     ),
 )
 app.add_middleware(
@@ -103,7 +104,7 @@ def truncate(text: str, limit: int) -> tuple[str, bool]:
 # ---------------- models ----------------
 
 class ListFilesReq(BaseModel):
-    path: str = Field("", description=f"Folder relative to {ROOT_LABEL}, e.g. 'myapp' or ''. Empty = workspace root.")
+    path: str = Field("", description="Folder relative to {ROOT_LABEL}, e.g. 'myapp' or ''. Empty = workspace root.")
 
 class ReadFileReq(BaseModel):
     path: str = Field(..., description=f"File path relative to {ROOT_LABEL}, e.g. 'myapp/Program.cs'.")
@@ -117,7 +118,7 @@ class DeletePathReq(BaseModel):
 
 class RunCommandReq(BaseModel):
     command: str = Field(..., description="Windows command to run in PowerShell, e.g. 'dotnet publish -c Release -r win-x64 --self-contained -o out' or 'pyinstaller --onefile --noconsole app.py'.")
-    cwd: str = Field("", description=f"Working folder relative to {ROOT_LABEL}, e.g. 'myapp'. Empty = workspace root.")
+    cwd: str = Field("", description="Working folder relative to {ROOT_LABEL}, e.g. 'myapp'. Empty = workspace root.")
     timeout_seconds: int = Field(180, description="Max seconds to wait (default 180, max 1800). Builds like pyinstaller can take 1-3 minutes.")
 
 
@@ -126,11 +127,6 @@ class RunCommandReq(BaseModel):
 @app.get("/health", operation_id="health", summary="Health check", include_in_schema=False)
 def health():
     return {"status": "ok"}
-
-
-@app.get("/openapi-info", include_in_schema=False)
-def openapi_info():
-    return {"workspace": ROOT_LABEL}
 
 
 @app.post(
@@ -238,9 +234,14 @@ def _python_dirs() -> list[str]:
                  os.path.join("C:\\Program Files", v), os.path.join("C:\\Program Files", v, "Scripts")]
     return dirs
 
-
 def build_env() -> dict:
     env = dict(os.environ)
+    extra = _python_dirs() + [
+        r"C:\Program Files\dotnet",
+        r"C:\Program Files\nodejs",
+        r"C:\Program Files\Git\cmd",
+        str(AI_ROOT / "Tools" / "media"),   # ffmpeg, ffprobe, yt-dlp (optional media module)
+    ]
     path = env.get("PATH", "")
     # Refresh machine/user PATH from registry so tools installed later are visible
     try:
@@ -255,11 +256,6 @@ def build_env() -> dict:
                 pass
     except ImportError:
         pass
-    extra = _python_dirs() + [
-        r"C:\Program Files\dotnet",
-        r"C:\Program Files\nodejs",
-        r"C:\Program Files\Git\cmd",
-    ]
     for e in extra:
         if os.path.isdir(e) and e.lower() not in path.lower():
             path += ";" + e
@@ -277,9 +273,8 @@ def build_env() -> dict:
     summary="Run a build or shell command",
     description=(
         f"Runs a Windows PowerShell command inside {ROOT_LABEL} (or a subfolder given by cwd) and returns exit_code, stdout and stderr. "
-        "Available tools: dotnet (.NET SDK, C#), python and pyinstaller (Python to .exe), node, npm, git. "
-        "Python libraries for documents: python-pptx, python-docx, openpyxl, reportlab, pillow, matplotlib. "
-        "Use it to build .exe files, create websites, presentations, Word/Excel/PDF files, run programs and read compiler errors."
+        "Available tools: dotnet (.NET SDK, C#), python and pyinstaller (Python to .exe), node, npm, git, ffmpeg, ffprobe and yt-dlp (video/audio conversion, cutting, downloading). "
+        "Use it to build .exe files, run programs and read compiler errors."
     ),
 )
 def run_command(req: RunCommandReq):
@@ -327,6 +322,217 @@ def run_command(req: RunCommandReq):
         result["truncated"] = True
     return result
 
+
+
+# ---------------- browser + media tools ----------------
+
+MAX_PAGE_TEXT_BYTES = 12_000   # ~12 KB of visible page text
+WHISPER_MODEL_SIZE = os.environ.get("BUILD_MCP_WHISPER_MODEL", "small")
+_whisper_model = None
+_whisper_lock = None
+
+
+def _check_url(url: str) -> str:
+    u = (url or "").strip()
+    if not re.match(r"^https?://", u, re.I):
+        if re.match(r"^[\w.-]+\.[a-z]{2,}(/.*)?$", u, re.I):
+            u = "https://" + u
+        else:
+            raise HTTPException(status_code=400, detail="Only http:// or https:// URLs are supported.")
+    return u
+
+
+def _clean_text(text: str) -> str:
+    lines = [re.sub(r"[ \t\u00a0]+", " ", ln).strip() for ln in (text or "").splitlines()]
+    out, blank = [], 0
+    for ln in lines:
+        if not ln:
+            blank += 1
+            if blank > 1:
+                continue
+        else:
+            blank = 0
+        out.append(ln)
+    return "\n".join(out).strip()
+
+
+def _open_page(url: str, wait_ms: int):
+    """Context manager-like helper: returns (playwright, browser, page, response)."""
+    from playwright.sync_api import sync_playwright
+    pw = sync_playwright().start()
+    try:
+        browser = pw.chromium.launch(headless=True)
+        ctx = browser.new_context(
+            viewport={"width": 1366, "height": 900},
+            locale="ru-RU",
+            user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"),
+        )
+        page = ctx.new_page()
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+        try:
+            page.wait_for_load_state("networkidle", timeout=8_000)
+        except Exception:
+            pass
+        if wait_ms > 0:
+            page.wait_for_timeout(wait_ms)
+        return pw, browser, page, resp
+    except Exception:
+        pw.stop()
+        raise
+
+
+class BrowseUrlReq(BaseModel):
+    url: str = Field(..., description="Full URL of the web page to open, e.g. 'https://example.com'.")
+    wait_ms: int = Field(1500, description="Extra milliseconds to wait after loading so JavaScript can render (default 1500, max 15000).")
+
+
+class ScreenshotUrlReq(BaseModel):
+    url: str = Field(..., description=f"URL to render: 'https://...' web page, or a local file from {ROOT_LABEL} as 'file:///' + the full path of the file (only files inside {ROOT_LABEL} are allowed).")
+    save_path: str = Field("screenshot.png", description="Where to save the PNG inside {ROOT_LABEL}, e.g. 'screens/site.png'.")
+    full_page: bool = Field(False, description="True = capture the whole scrollable page, False = only the visible window (1366x900).")
+
+
+class TranscribeMediaReq(BaseModel):
+    path: str = Field(..., description=f"Audio or video file inside {ROOT_LABEL}, e.g. 'video.mp4' or 'lecture/audio.mp3'.")
+    language: str = Field("ru", description="Language code of the speech, e.g. 'ru' or 'en'. Empty string = auto-detect.")
+
+
+@app.post(
+    "/browse_url",
+    operation_id="browse_url",
+    summary="Open a web page in a real browser and read its text",
+    description=(
+        "Opens a URL in a local headless Chromium browser (Playwright) on this Windows PC, waits for JavaScript to render, "
+        "and returns the page title, the final URL (after redirects) and the visible text of the page (cleaned, up to ~12 KB). "
+        "Use it to read websites, documentation or dynamic pages that need JavaScript."
+    ),
+)
+def browse_url(req: BrowseUrlReq):
+    url = _check_url(req.url)
+    wait_ms = max(0, min(int(req.wait_ms if req.wait_ms is not None else 1500), 15_000))
+    try:
+        pw, browser, page, resp = _open_page(url, wait_ms)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Could not open {url}: {type(e).__name__}: {str(e)[:500]}")
+    try:
+        title = page.title()
+        final_url = page.url
+        try:
+            text = page.inner_text("body", timeout=10_000)
+        except Exception:
+            text = page.content()
+        status = resp.status if resp is not None else None
+    finally:
+        try:
+            browser.close()
+        finally:
+            pw.stop()
+    text, tr = truncate(_clean_text(text), MAX_PAGE_TEXT_BYTES)
+    return {"url": url, "final_url": final_url, "status": status, "title": title, "truncated": tr, "text": text}
+
+
+@app.post(
+    "/screenshot_url",
+    operation_id="screenshot_url",
+    summary="Take a screenshot of a web page or local HTML file",
+    description=(
+        f"Renders a URL (or a local HTML file inside {ROOT_LABEL} via file:///<workspace>/...) in a local headless "
+        f"Chromium browser and saves a PNG screenshot inside {ROOT_LABEL}. Use it to check how a website you built looks."
+    ),
+)
+def screenshot_url(req: ScreenshotUrlReq):
+    raw = (req.url or "").strip()
+    if raw.lower().startswith("file:"):
+        from urllib.parse import urlparse, unquote
+        from urllib.request import url2pathname
+        local = Path(url2pathname(unquote(urlparse(raw).path)))
+        checked = resolve(str(local), must_exist=True)
+        url = checked.as_uri()
+    else:
+        url = _check_url(raw)
+    save = (req.save_path or "screenshot.png").strip() or "screenshot.png"
+    if not save.lower().endswith(".png"):
+        save += ".png"
+    out = resolve(save)
+    if out == ROOT or out.is_dir():
+        raise HTTPException(status_code=400, detail="save_path must be a file name, e.g. 'screenshot.png'.")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        pw, browser, page, resp = _open_page(url, 1500)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Could not open {url}: {type(e).__name__}: {str(e)[:500]}")
+    try:
+        title = page.title()
+        final_url = page.url
+        page.screenshot(path=str(out), full_page=bool(req.full_page), type="png")
+    finally:
+        try:
+            browser.close()
+        finally:
+            pw.stop()
+    return {"ok": True, "saved_to": rel(out), "full_path": str(out), "bytes": out.stat().st_size,
+            "title": title, "final_url": final_url}
+
+
+def _get_whisper():
+    global _whisper_model, _whisper_lock
+    import threading
+    if _whisper_lock is None:
+        _whisper_lock = threading.Lock()
+    with _whisper_lock:
+        if _whisper_model is None:
+            from faster_whisper import WhisperModel
+            # CPU + int8 on purpose: never takes GPU VRAM away from the LLM
+            _whisper_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+        return _whisper_model
+
+
+def _fmt_ts(sec: float) -> str:
+    sec = int(sec)
+    return f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}:{sec % 60:02d}"
+
+
+@app.post(
+    "/transcribe_media",
+    operation_id="transcribe_media",
+    summary="Transcribe speech from an audio or video file to text",
+    description=(
+        f"Transcribes speech in an audio or video file (mp4, mkv, mp3, wav, m4a, webm, ...) inside {ROOT_LABEL} to text "
+        "using local faster-whisper (model 'small', runs on the CPU). Returns the full text with timestamps and saves it "
+        "as <name>.txt next to the media file. Default language is Russian ('ru')."
+    ),
+)
+def transcribe_media(req: TranscribeMediaReq):
+    p = resolve(req.path, must_exist=True)
+    if not p.is_file():
+        raise HTTPException(status_code=400, detail=f"'{req.path}' is not a file.")
+    lang = (req.language or "").strip() or None
+    started = time.time()
+    try:
+        model = _get_whisper()
+        segments, info = model.transcribe(str(p), language=lang, vad_filter=True, beam_size=5)
+        segs = []
+        for s in segments:
+            segs.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Transcription failed: {type(e).__name__}: {str(e)[:500]}")
+    plain = " ".join(s["text"] for s in segs).strip()
+    stamped = "\n".join(f"[{_fmt_ts(s['start'])} -> {_fmt_ts(s['end'])}] {s['text']}" for s in segs)
+    txt_path = p.with_suffix(".txt") if p.suffix else p.with_name(p.name + ".txt")
+    txt_path.write_text(stamped + "\n", encoding="utf-8")
+    text_out, tr = truncate(plain, MAX_READ_BYTES)
+    return {
+        "file": rel(p),
+        "saved_transcript": rel(txt_path),
+        "language": info.language,
+        "language_probability": round(info.language_probability, 3),
+        "duration_seconds": round(info.duration, 1),
+        "processing_seconds": round(time.time() - started, 1),
+        "segments": len(segs),
+        "truncated": tr,
+        "text": text_out,
+    }
 
 if __name__ == "__main__":
     import uvicorn
