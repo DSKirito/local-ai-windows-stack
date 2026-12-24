@@ -48,6 +48,7 @@ $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $Root = $Root.TrimEnd('\')
+$MmprojFile = ''
 
 # ---- Каталог проверенных моделей (репозитории и файлы сверены с Hugging Face) ----
 # SizeGb - размер файла в ГБ, как его показывает Windows (ГиБ).
@@ -55,6 +56,8 @@ $Catalog = @(
     [pscustomobject]@{ Name = 'qwen4';             Group = 'Basalt (NVIDIA RTX 50xx)'; Vram = '16 ГБ'; SizeGb = 32.0; Repo = 'jesdga/Qwen4-35B-A3B-Basalt';                    File = 'Qwen4-35B-A3B-NVFP4.basalt';                    About = 'Рекомендуемая основная: быстрая MoE, умная, понимает фото и видео' }
     [pscustomobject]@{ Name = 'qwen4-uncensored';  Group = 'Basalt (NVIDIA RTX 50xx)'; Vram = '16 ГБ'; SizeGb = 32.0; Repo = 'da-z/Qwen4-35B-A3B-Uncensored-NVFP4-Basalt';     File = 'Qwen4-35B-A3B-Uncensored-NVFP4.basalt';         About = 'Та же Qwen4, но без фильтров отказа: отвечает свободнее' }
     [pscustomobject]@{ Name = 'qwen4-abliterated'; Group = 'Basalt (NVIDIA RTX 50xx)'; Vram = '16 ГБ'; SizeGb = 32.0; Repo = 'SC117/Qwen4-35B-A3B-abliterated-Basalt';         File = 'Qwen4-35B-A3B-abliterated-NVFP4.basalt';        About = 'Qwen4 с убранными отказами другим способом (abliterated)' }
+    [pscustomobject]@{ Name = 'qwen4-gguf';         Group = 'Qwen4 в формате GGUF (RTX 30/40, AMD/Intel через Vulkan, ноутбуки с 32+ ГБ RAM)'; Vram = '24+ ГБ или RAM'; SizeGb = 32.8; Repo = 'omko-ai/Qwen4-35B-A3B-llama_cpp-GGUF'; File = 'Qwen4-35B-A3B-llama_cpp-Q4_K_M-35.2GB.gguf'; SubDir = 'Qwen4-35B-A3B-Q4_K_M'; Mmproj = 'mmproj-Qwen4-35B-A3B-llama_cpp-F16-0.9GB.gguf'; About = 'Qwen4 через llama-server, высокое качество (Q4_K_M), понимает картинки' }
+    [pscustomobject]@{ Name = 'qwen4-gguf-compact'; Group = 'Qwen4 в формате GGUF (RTX 30/40, AMD/Intel через Vulkan, ноутбуки с 32+ ГБ RAM)'; Vram = '16 ГБ'; SizeGb = 22.8; Repo = 'omko-ai/Qwen4-35B-A3B-llama_cpp-GGUF'; File = 'Qwen4-35B-A3B-llama_cpp-IQ2_XS-24.5GB.gguf'; SubDir = 'Qwen4-35B-A3B-IQ2_XS'; Mmproj = 'mmproj-Qwen4-35B-A3B-llama_cpp-F16-0.9GB.gguf'; About = 'Компактная Qwen4 (IQ2_XS): помещается в 16 ГБ видеопамяти, понимает картинки' }
     [pscustomobject]@{ Name = 'qwen3-8b';          Group = 'GGUF, 8 ГБ видеопамяти';   Vram = '8 ГБ';  SizeGb = 4.7;  Repo = 'unsloth/Qwen3-8B-GGUF';                          File = 'Qwen3-8B-Q4_K_M.gguf';                          About = 'Компактная модель на каждый день, хорошо знает русский' }
     [pscustomobject]@{ Name = 'llama31-8b';        Group = 'GGUF, 8 ГБ видеопамяти';   Vram = '8 ГБ';  SizeGb = 4.6;  Repo = 'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF';      File = 'Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf';        About = 'Лёгкий чат, лучше всего на английском' }
     [pscustomobject]@{ Name = 'gemma3-12b';        Group = 'GGUF, 12 ГБ видеопамяти';  Vram = '12 ГБ'; SizeGb = 6.8;  Repo = 'unsloth/gemma-3-12b-it-GGUF';                    File = 'gemma-3-12b-it-Q4_K_M.gguf';                    About = 'Аккуратные тексты и пересказы от Google' }
@@ -98,6 +101,8 @@ if ($Model) {
     $Repo = $pick.Repo
     $File = $pick.File
     $Url = ''
+    if (-not $SubDir -and $pick.PSObject.Properties['SubDir'] -and $pick.SubDir) { $SubDir = $pick.SubDir }
+    $MmprojFile = if ($pick.PSObject.Properties['Mmproj']) { [string]$pick.Mmproj } else { '' }
     Write-Host ("Выбрана модель: {0} - {1}" -f $pick.Name, $pick.About) -ForegroundColor Cyan
 }
 
@@ -160,6 +165,17 @@ if ((Test-Path $destFile) -and -not (Test-Path "$destFile.aria2") -and ((Get-Ite
         }
     }
     Write-Host ("Готово: {0:N2} ГБ" -f ((Get-Item $destFile).Length / 1GB)) -ForegroundColor Green
+}
+
+# Модель со зрением: скачиваем mmproj в ту же подпапку (sync-models.ps1 сам подключит его через --mmproj)
+if ($MmprojFile) {
+    $mmUrl = "https://huggingface.co/$($pick.Repo)/resolve/$Revision/$([uri]::EscapeDataString($MmprojFile))"
+    Write-Host ""
+    Write-Host "Файл зрения (mmproj): $MmprojFile" -ForegroundColor Cyan
+    & $PSCommandPath -Url $mmUrl -SubDir $SubDir -Root $Root -Type gguf
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Не удалось скачать mmproj. Модель будет работать, но без понимания картинок. Запустите эту же команду ещё раз." -ForegroundColor Yellow
+    }
 }
 
 $sync = Join-Path $Root 'Router\sync-models.ps1'
