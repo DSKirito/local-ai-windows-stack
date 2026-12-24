@@ -1,0 +1,35 @@
+services:
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./searxng:/etc/searxng:rw
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: unless-stopped
+    ports:
+      - "3000:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - ENABLE_WEB_SEARCH=true
+      - WEB_SEARCH_ENGINE=searxng
+      - SEARXNG_QUERY_URL=http://searxng:8080/search
+      - WEB_SEARCH_RESULT_COUNT=5
+      - WEB_SEARCH_CONCURRENT_REQUESTS=5
+    volumes:
+      - open-webui:/app/backend/data
+    depends_on:
+      - searxng
+
+volumes:
+  # A normal named volume: Docker creates it automatically on a fresh machine.
+  # The fixed name keeps the data of an existing installation that already used
+  # a volume called "local-ai_open-webui".
+  open-webui:
+    name: local-ai_open-webui

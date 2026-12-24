@@ -1,0 +1,12 @@
+use_default_settings: true
+
+server:
+  # Placeholder. install.ps1 replaces it with a random key on first install.
+  secret_key: "CHANGE_ME_RANDOM_SECRET"
+  limiter: false
+  public_instance: false
+
+search:
+  formats:
+    - html
+    - json
