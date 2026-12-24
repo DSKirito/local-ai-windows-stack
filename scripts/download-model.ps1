@@ -77,7 +77,11 @@ if ((Test-Path $destFile) -and -not (Test-Path "$destFile.aria2") -and ((Get-Ite
     $aria = Get-ChildItem -Path (Join-Path $Root 'Tools\aria2') -Filter aria2c.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($aria) {
         Write-Host "Загрузка через aria2 (несколько потоков, с докачкой)..." -ForegroundColor Cyan
-        & $aria.FullName --continue=true --max-connection-per-server=16 --split=16 --min-split-size=16M --file-allocation=none --auto-file-renaming=false --console-log-level=warn --summary-interval=10 --dir=$destDir --out=$FileName $Url
+        & $aria.FullName --disable-ipv6=true --continue=true --max-connection-per-server=16 --split=16 --min-split-size=16M --file-allocation=none --auto-file-renaming=false --console-log-level=warn --summary-interval=10 --dir=$destDir --out=$FileName $Url
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "aria2 не смог скачать файл, пробую встроенный curl.exe..." -ForegroundColor Yellow
+            & curl.exe -L --fail --retry 5 --retry-delay 3 -C - -o $destFile $Url
+        }
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Загрузка прервана. Запустите эту же команду ещё раз - она продолжится с места остановки." -ForegroundColor Yellow
             exit $LASTEXITCODE
