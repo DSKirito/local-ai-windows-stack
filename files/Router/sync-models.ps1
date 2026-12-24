@@ -1,4 +1,4 @@
-# sync-models.ps1 - rebuilds <AI root>\Router\config.yaml for llama-swap from the model folders.
+﻿# sync-models.ps1 - rebuilds <AI root>\Router\config.yaml for llama-swap from the model folders.
 # The AI root is the parent folder of this script's folder (normally C:\AI).
 # Scans <root>\Models\Basalt\*.basalt and <root>\Models\GGUF\*.gguf (recursively).
 # Skips unfinished downloads (.part/.tmp/.incomplete/.download/...), mmproj/mtp files and non-first GGUF shards.
