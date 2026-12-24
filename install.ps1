@@ -140,7 +140,7 @@ function Get-ReleaseAssets([string]$Repo, [switch]$AnyRelease) {
         return (Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers)
     }
     $list = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=30" -Headers $headers
-    foreach ($r in $list) { if (@($r.assets | Where-Object { $_.name -like '*.zip' }).Count -gt 0) { return $r } }
+    foreach ($r in $list) { if (@($r.assets | Where-Object { $_.name -match '^llama-.*-bin-win-cuda-.*-x64\.zip$' }).Count -gt 0) { return $r } }
     throw "В релизах $Repo не найдено zip-файлов"
 }
 
