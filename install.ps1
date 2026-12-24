@@ -1,28 +1,74 @@
-﻿<#
+<#
 .SYNOPSIS
-  Автоматический установщик локального ИИ в C:\AI (Windows 11).
+  Модульный установщик локального ИИ в C:\AI (Windows 11) с выборочной установкой и автонастройкой Open WebUI.
 
 .DESCRIPTION
-  Создаёт структуру папок, копирует готовые настройки и скрипты запуска,
-  скачивает llama-swap, aria2, Basalt и llama.cpp (CUDA), настраивает сервер
-  инструментов для Open WebUI и создаёт config.yaml для моделей.
-  Скрипт можно запускать повторно: уже установленное он не скачивает заново,
-  а ваши модели и данные не трогает.
+  Всегда ставит базу: структуру папок C:\AI, llama-swap, Basalt, llama.cpp (llama-server),
+  Open WebUI + SearXNG, aria2 и файлы Start-AI.bat / Stop-AI.bat / Refresh-Models.bat.
+  Дополнительно можно выбрать модули:
+    1. Build Tools  (build-mcp, порт 8086)  - файлы в Projects, сборка .exe, сайты, документы
+    2. Браузер и медиа                     - Playwright/Chromium, ffmpeg, yt-dlp, faster-whisper (включает модуль 1)
+    3. Локальный голос (порт 8087)         - Piper (dmitri, irina) + faster-whisper
+    4. Vision-модель                       - Qwen3-VL-8B-Instruct-Q6_K + mmproj-F16 (~7,9 ГБ)
+    5. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
+
+  Без параметров установщик показывает меню на русском. Для автоматической установки
+  используйте -Preset или флаги модулей (тогда меню не показывается).
+  Скрипт можно запускать повторно, например чтобы позже добавить голос или ComfyUI:
+  уже установленное не скачивается заново, модели и настройки не удаляются, а уже
+  установленные ранее модули остаются включёнными в автонастройке Open WebUI.
 
 .PARAMETER Root
-  Куда ставить. По умолчанию C:\AI.
+  Куда ставить. По умолчанию C:\AI. Можно писать и -InstallRoot.
+
+.PARAMETER Preset
+  Base        - только база.
+  Recommended - база + модули 1-4 (без ComfyUI).
+  Full        - база + все модули, включая ComfyUI.
+
+.PARAMETER NonInteractive
+  Не задавать вопросов (если модули не указаны, используется Recommended).
 
 .PARAMETER SkipDownloads
-  Не скачивать движки (только папки, файлы и настройки).
+  Не скачивать движки базы (llama-swap, aria2, Basalt, llama.cpp).
+
+.PARAMETER SkipModelDownload
+  Не скачивать большие файлы модулей: Vision-модель и Flux.1 Schnell.
 
 .PARAMETER InstallOfficeLibs
-  Ставить библиотеки Python для .exe, презентаций, Word, Excel, PDF и графиков.
+  Ставить библиотеки Python для .exe, презентаций, Word, Excel, PDF и графиков (вместе с модулем Build Tools).
   По умолчанию $true. Чтобы пропустить: -InstallOfficeLibs:$false
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\install.ps1
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Preset Recommended
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Preset Full -NonInteractive
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithBuildTools -WithVoice -NonInteractive
+
+.EXAMPLE
+  # позже добавить только ComfyUI
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithComfyUI -NonInteractive
 #>
 [CmdletBinding()]
 param(
+    [Alias('InstallRoot')]
     [string]$Root = 'C:\AI',
+    [ValidateSet('Base', 'Recommended', 'Full')]
+    [string]$Preset,
+    [switch]$WithBuildTools,
+    [switch]$WithBrowserMedia,
+    [switch]$WithVoice,
+    [switch]$WithVisionModel,
+    [switch]$WithComfyUI,
+    [switch]$NonInteractive,
     [switch]$SkipDownloads,
+    [switch]$SkipModelDownload,
     [bool]$InstallOfficeLibs = $true
 )
 
@@ -47,6 +93,108 @@ if (-not (Test-Path $FilesDir)) {
     throw "Не найдена папка 'files' рядом с install.ps1. Скачайте репозиторий целиком (кнопка Code -> Download ZIP) и распакуйте его."
 }
 
+# ================================================================ Выбор модулей
+$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Vision = $false; Comfy = $false }
+
+function Read-YesNo([string]$Question, [bool]$Default) {
+    $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
+    while ($true) {
+        $a = (Read-Host "    $Question $hint").Trim().ToLower()
+        if ($a -eq '') { return $Default }
+        if (@('y', 'yes', 'д', 'да', '1') -contains $a) { return $true }
+        if (@('n', 'no', 'н', 'нет', '0') -contains $a) { return $false }
+        Write-Host "    Введите Y (да) или N (нет)." -ForegroundColor Yellow
+    }
+}
+
+function Set-Preset([string]$p) {
+    switch ($p) {
+        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Vision = $false; $sel.Comfy = $false }
+        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Vision = $true;  $sel.Comfy = $false }
+        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Vision = $true;  $sel.Comfy = $true }
+    }
+}
+
+function Show-ModuleMenu {
+    Write-Host ""
+    Write-Host "Что установить? База ставится всегда: папки $Root, llama-swap, Basalt, llama-server," -ForegroundColor Cyan
+    Write-Host "Open WebUI + SearXNG (чат и поиск в интернете), aria2, Start-AI.bat / Stop-AI.bat." -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "  1. База            - только чат с моделями и поиск в интернете"
+    Write-Host "  2. Рекомендуемая   - база + инструменты, браузер и медиа, голос, vision-модель (БЕЗ ComfyUI)"
+    Write-Host "  3. Полная          - всё, включая ComfyUI для генерации картинок (+20-25 ГБ)"
+    Write-Host "  4. Выбрать модули вручную"
+    Write-Host ""
+    $choice = ''
+    while (@('1', '2', '3', '4') -notcontains $choice) {
+        $choice = (Read-Host "  Ваш выбор [1-4, Enter = 2]").Trim()
+        if ($choice -eq '') { $choice = '2' }
+    }
+    switch ($choice) {
+        '1' { Set-Preset 'Base' }
+        '2' { Set-Preset 'Recommended' }
+        '3' { Set-Preset 'Full' }
+        '4' {
+            Write-Host ""
+            Write-Host "  Отвечайте Y (да) или N (нет). Enter - ответ по умолчанию."
+            $sel.Build   = Read-YesNo "Модуль 1 - Build Tools: файлы в Projects, сборка .exe, сайты, презентации/Word/Excel/PDF (порт 8086, ~0,3 ГБ)?" $true
+            $sel.Browser = Read-YesNo "Модуль 2 - Браузер и медиа: открывать сайты, скриншоты, ffmpeg, yt-dlp, расшифровка аудио/видео (~1,5 ГБ; включает модуль 1)?" $true
+            $sel.Voice   = Read-YesNo "Модуль 3 - Локальный голос: озвучка на русском (Piper: dmitri, irina) и распознавание речи (порт 8087, ~1 ГБ, работает на процессоре)?" $true
+            $sel.Vision  = Read-YesNo "Модуль 4 - Vision-модель Qwen3-VL-8B: понимание фото и скриншотов (~7,9 ГБ на диске, ~8-9 ГБ видеопамяти)?" $true
+            $sel.Comfy   = Read-YesNo "Модуль 5 - ComfyUI + Flux.1 Schnell: генерация картинок из чата (~20-25 ГБ, рекомендуется 16 ГБ видеопамяти)?" $false
+        }
+    }
+}
+
+$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithVisionModel -or $WithComfyUI
+if ($Preset) {
+    Set-Preset $Preset
+    if ($anyFlag) {
+        if ($WithBuildTools)   { $sel.Build = $true }
+        if ($WithBrowserMedia) { $sel.Browser = $true }
+        if ($WithVoice)        { $sel.Voice = $true }
+        if ($WithVisionModel)  { $sel.Vision = $true }
+        if ($WithComfyUI)      { $sel.Comfy = $true }
+    }
+} elseif ($anyFlag) {
+    if ($WithBuildTools)   { $sel.Build = $true }
+    if ($WithBrowserMedia) { $sel.Browser = $true }
+    if ($WithVoice)        { $sel.Voice = $true }
+    if ($WithVisionModel)  { $sel.Vision = $true }
+    if ($WithComfyUI)      { $sel.Comfy = $true }
+} elseif ($NonInteractive) {
+    Set-Preset 'Recommended'
+} else {
+    $interactive = $true
+    try { if ([Console]::IsInputRedirected) { $interactive = $false } } catch { }
+    if ($interactive) { Show-ModuleMenu } else { Set-Preset 'Recommended' }
+}
+if ($sel.Browser) { $sel.Build = $true }   # браузер и медиа - это дополнительные инструменты build-mcp
+
+# Модули, установленные раньше, не отключаем при повторном запуске
+$prev = [ordered]@{
+    Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
+    Browser = (Test-Path "$Root\Tools\build-mcp\.browser-media")
+    Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
+    Vision  = (Test-Path "$Root\Models\GGUF\Qwen3-VL-8B-Instruct\Qwen3-VL-8B-Instruct-Q6_K.gguf")
+    Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
+}
+$eff = [ordered]@{}
+foreach ($k in @($sel.Keys)) { $eff[$k] = [bool]($sel[$k] -or $prev[$k]) }
+if ($eff.Browser) { $eff.Build = $true }
+
+function YesNo([bool]$b) { if ($b) { 'да' } else { 'нет' } }
+Write-Host ""
+Write-Host "Будет установлено:" -ForegroundColor Cyan
+Write-Host "  База (всегда)                     да"
+Write-Host ("  1. Build Tools (порт 8086)        " + (YesNo $sel.Build))
+Write-Host ("  2. Браузер и медиа                " + (YesNo $sel.Browser))
+Write-Host ("  3. Локальный голос (порт 8087)    " + (YesNo $sel.Voice))
+Write-Host ("  4. Vision-модель (~7,9 ГБ)        " + (YesNo $sel.Vision))
+Write-Host ("  5. ComfyUI + Flux.1 Schnell       " + (YesNo $sel.Comfy))
+$kept = @($sel.Keys | Where-Object { $prev[$_] -and -not $sel[$_] })
+if ($kept.Count -gt 0) { Info ("Ранее установленные модули сохраняются: " + ($kept -join ', ')) }
+
 # ---------------------------------------------------------------- 1. Папки
 Step "Создаю структуру папок"
 $dirs = @(
@@ -59,9 +207,13 @@ $dirs = @(
     "$Root\Open-WebUI\searxng",
     "$Root\Router",
     "$Root\Tools\aria2",
-    "$Root\Tools\build-mcp",
     "$Root\Projects"
 )
+if ($eff.Build)   { $dirs += "$Root\Tools\build-mcp" }
+if ($eff.Browser) { $dirs += "$Root\Tools\media" }
+if ($eff.Voice)   { $dirs += "$Root\Tools\voice-server\voices" }
+if ($eff.Vision)  { $dirs += "$Root\Models\GGUF\Qwen3-VL-8B-Instruct" }
+if ($eff.Comfy)   { $dirs += "$Root\Tools\ComfyUI" }
 foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 Ok "Папки готовы"
 
@@ -73,11 +225,6 @@ foreach ($f in 'Start-AI.bat', 'Stop-AI.bat', 'Refresh-Models.bat') {
 }
 Copy-Item -LiteralPath "$FilesDir\Router\sync-models.ps1" -Destination "$Root\Router\sync-models.ps1" -Force
 Ok "$Root\Router\sync-models.ps1"
-
-$composeDst = "$Root\Open-WebUI\docker-compose.yml"
-if (Test-Path $composeDst) { Copy-Item $composeDst "$composeDst.bak" -Force }
-Copy-Item -LiteralPath "$FilesDir\Open-WebUI\docker-compose.yml" -Destination $composeDst -Force
-Ok "$composeDst"
 
 # SearXNG: не затираем существующий секретный ключ
 $searxSrc = "$FilesDir\Open-WebUI\searxng\settings.yml"
@@ -93,10 +240,19 @@ if (-not (Test-Path $searxDst)) {
     Ok "$searxDst уже есть - оставляю как есть"
 }
 
-foreach ($f in 'server.py', 'requirements.txt') {
-    Copy-Item -LiteralPath "$FilesDir\Tools\build-mcp\$f" -Destination "$Root\Tools\build-mcp\$f" -Force
+if ($eff.Build) {
+    New-Item -ItemType Directory -Force -Path "$Root\Tools\build-mcp" | Out-Null
+    foreach ($f in 'server.py', 'requirements.txt', 'requirements-browser-media.txt') {
+        Copy-Item -LiteralPath "$FilesDir\Tools\build-mcp\$f" -Destination "$Root\Tools\build-mcp\$f" -Force
+    }
+    Ok "$Root\Tools\build-mcp\server.py"
 }
-Ok "$Root\Tools\build-mcp\server.py"
+if ($eff.Voice) {
+    foreach ($f in 'server.py', 'requirements.txt') {
+        Copy-Item -LiteralPath "$FilesDir\Tools\voice-server\$f" -Destination "$Root\Tools\voice-server\$f" -Force
+    }
+    Ok "$Root\Tools\voice-server\server.py"
+}
 
 # ---------------------------------------------------------------- 3. Проверки
 Step "Проверяю программы, которые должны быть установлены заранее"
@@ -116,10 +272,20 @@ foreach ($c in 'py', 'python', 'python3') {
         }
     } catch { }
 }
-if ($pyExe) { Ok "Python: $pyExe" } else { Warn "Python 3.10+ не найден. Сервер инструментов и библиотеки для документов не будут установлены. Установите Python (README, Шаг 1) и запустите install.ps1 снова." }
+if ($pyExe) { Ok "Python: $pyExe" } else { Warn "Python 3.10+ не найден. Модули на Python (инструменты, голос) не будут установлены. Установите Python (README, Шаг 1) и запустите install.ps1 снова." }
 
+$gpuName = ''
+$gpuCap = ''
 if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-    try { Ok ("Видеокарта: " + ((& nvidia-smi --query-gpu=name,memory.total --format=csv,noheader) -join '; ')) } catch { }
+    try {
+        $g = (& nvidia-smi --query-gpu=name,memory.total,compute_cap --format=csv,noheader) | Select-Object -First 1
+        Ok ("Видеокарта: " + $g)
+        $parts = $g -split ','
+        $gpuName = $parts[0].Trim()
+        if ($parts.Count -ge 3) { $gpuCap = $parts[2].Trim() }
+    } catch {
+        try { Ok ("Видеокарта: " + ((& nvidia-smi --query-gpu=name,memory.total --format=csv,noheader) -join '; ')) } catch { }
+    }
 } else {
     Warn "nvidia-smi не найден. Нужна видеокарта NVIDIA с установленным драйвером."
 }
@@ -132,6 +298,25 @@ function Get-File([string]$Url, [string]$OutFile) {
     Info "Скачиваю: $Url"
     & curl.exe -L --fail --retry 3 --retry-delay 3 -sS -o $OutFile $Url
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $OutFile)) { throw "Не удалось скачать $Url" }
+}
+
+# большой файл: aria2c (несколько потоков, докачка), иначе curl.exe с докачкой
+function Get-BigFile([string]$Url, [string]$DestDir, [string]$FileName, [long]$MinBytes = 1) {
+    $destFile = Join-Path $DestDir $FileName
+    if ((Test-Path $destFile) -and ((Get-Item $destFile).Length -ge $MinBytes)) { Ok "Уже скачан: $FileName"; return $true }
+    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+    $aria = Get-ChildItem -Path "$Root\Tools\aria2" -Filter aria2c.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    Info "Скачиваю $FileName (если загрузка оборвётся, запустите установщик ещё раз - она продолжится)"
+    if ($aria) {
+        & $aria.FullName --disable-ipv6=true --continue=true --max-connection-per-server=16 --split=16 --min-split-size=16M --file-allocation=none --auto-file-renaming=false --console-log-level=warn --summary-interval=10 --dir=$DestDir --out=$FileName $Url
+    }
+    if (-not $aria -or $LASTEXITCODE -ne 0) {
+        if ($aria) { Warn "aria2 не смог скачать файл, пробую встроенный curl.exe..." }
+        & curl.exe -L --fail --retry 5 --retry-delay 3 -C - -o $destFile $Url
+    }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $destFile)) { Warn "Не удалось скачать $FileName"; return $false }
+    Ok ("Скачан {0}: {1:N2} ГБ" -f $FileName, ((Get-Item $destFile).Length / 1GB))
+    return $true
 }
 
 function Get-ReleaseAssets([string]$Repo, [switch]$AnyRelease) {
@@ -154,6 +339,60 @@ function Expand-To([string]$Zip, [string]$Dest) {
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null
     Get-ChildItem -LiteralPath $src -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Dest -Recurse -Force }
     Remove-Item -LiteralPath $tmp -Recurse -Force
+}
+
+function Get-Uv {
+    $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
+    if ($uvCmd) { return $uvCmd.Source }
+    if (Test-Path "$env:USERPROFILE\.local\bin\uv.exe") { return "$env:USERPROFILE\.local\bin\uv.exe" }
+    $found = Get-ChildItem -Path "$Root\Tools\uv" -Filter uv.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { return $found.FullName }
+    $rel = Get-ReleaseAssets 'astral-sh/uv'
+    $a = $rel.assets | Where-Object { $_.name -eq 'uv-x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
+    if (-not $a) { throw "нет uv-x86_64-pc-windows-msvc.zip в релизе uv" }
+    $zip = Join-Path $dlDir $a.name
+    Get-File $a.browser_download_url $zip
+    Expand-Archive -LiteralPath $zip -DestinationPath "$Root\Tools\uv" -Force
+    $found = Get-ChildItem -Path "$Root\Tools\uv" -Filter uv.exe -Recurse | Select-Object -First 1
+    if (-not $found) { throw "uv.exe не найден после распаковки" }
+    Ok "uv $($rel.tag_name) скачан в $Root\Tools\uv"
+    return $found.FullName
+}
+
+function Invoke-Native([string]$Exe, [string[]]$Arguments) {
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & $Exe @Arguments 2>&1 | ForEach-Object { Info "$_" } } finally { $ErrorActionPreference = $prevEap }
+    return $LASTEXITCODE
+}
+
+# отдельное окружение Python 3.11: через uv (сам скачает Python 3.11), иначе через системный Python
+function New-PyVenv([string]$Dir) {
+    $venvPy = Join-Path $Dir '.venv\Scripts\python.exe'
+    if (Test-Path $venvPy) { return $venvPy }
+    if (Test-Path "$Dir\.venv") { Remove-Item "$Dir\.venv" -Recurse -Force }
+    $uv = $null
+    try { $uv = Get-Uv } catch { Warn "uv недоступен: $($_.Exception.Message)" }
+    if ($uv) {
+        [void](Invoke-Native $uv @('venv', '--python', '3.11', (Join-Path $Dir '.venv')))
+    }
+    if (-not (Test-Path $venvPy) -and $pyExe) {
+        & $pyExe -m venv (Join-Path $Dir '.venv')
+    }
+    if (-not (Test-Path $venvPy)) { throw "не удалось создать .venv в $Dir (нужен Python 3.10+ или uv)" }
+    return $venvPy
+}
+
+function Install-PyPackages([string]$VenvPy, [string[]]$Packages) {
+    $uv = $null
+    try { $uv = Get-Uv } catch { }
+    if ($uv) {
+        $code = Invoke-Native $uv (@('pip', 'install', '--python', $VenvPy) + $Packages)
+        if ($code -eq 0) { return }
+        Warn "uv pip не справился, пробую pip..."
+    }
+    & $VenvPy -m pip install --upgrade pip --quiet --disable-pip-version-check 2>$null
+    & $VenvPy -m pip install --disable-pip-version-check @Packages
+    if ($LASTEXITCODE -ne 0) { throw "pip install завершился с ошибкой" }
 }
 
 if ($SkipDownloads) {
@@ -252,88 +491,63 @@ if ($SkipDownloads) {
     }
 }
 
-    # --- Basalt: библиотеки NVIDIA cuBLAS 13 и Python-окружение (.venv через uv) ---
-    if (Test-Path "$Root\Engines\Basalt\bin\basalt.exe") {
-        Step "Basalt: библиотеки NVIDIA cuBLAS 13"
-        $basaltBin = "$Root\Engines\Basalt\bin"
-        if ((Test-Path "$basaltBin\cublasLt64_13.dll") -and (Test-Path "$basaltBin\cublas64_13.dll")) { Ok "Уже есть" }
-        else {
-            try {
-                $manifest = Invoke-RestMethod -Uri 'https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.3.0.json'
-                $relPath = $manifest.libcublas.'windows-x86_64'.relative_path
-                if (-not $relPath) { throw "в списке NVIDIA нет libcublas для windows-x86_64" }
-                $zip = Join-Path $dlDir 'libcublas-windows-x86_64.zip'
-                Get-File ("https://developer.download.nvidia.com/compute/cuda/redist/" + $relPath) $zip
-                $tmp = Join-Path $dlDir 'libcublas'
-                if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-                Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
-                foreach ($dll in 'cublas64_13.dll', 'cublasLt64_13.dll') {
-                    $src = Get-ChildItem -Path $tmp -Filter $dll -Recurse | Select-Object -First 1
-                    if (-not $src) { throw "в архиве NVIDIA нет $dll" }
-                    Copy-Item -LiteralPath $src.FullName -Destination $basaltBin -Force
-                }
-                Remove-Item $tmp -Recurse -Force
-                Ok "cuBLAS 13 скопирован в $basaltBin"
-            } catch {
-                Warn "Не удалось скачать cuBLAS автоматически: $($_.Exception.Message)"
-                Warn "Скачайте zip 'libcublas-windows-x86_64-...' со страницы https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/ и скопируйте bin\x64\cublas64_13.dll и bin\x64\cublasLt64_13.dll в $basaltBin"
+# --- Basalt: библиотеки NVIDIA cuBLAS 13 и Python-окружение (.venv через uv) ---
+if (Test-Path "$Root\Engines\Basalt\bin\basalt.exe") {
+    Step "Basalt: библиотеки NVIDIA cuBLAS 13"
+    $basaltBin = "$Root\Engines\Basalt\bin"
+    if ((Test-Path "$basaltBin\cublasLt64_13.dll") -and (Test-Path "$basaltBin\cublas64_13.dll")) { Ok "Уже есть" }
+    else {
+        try {
+            $manifest = Invoke-RestMethod -Uri 'https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.3.0.json'
+            $relPath = $manifest.libcublas.'windows-x86_64'.relative_path
+            if (-not $relPath) { throw "в списке NVIDIA нет libcublas для windows-x86_64" }
+            $zip = Join-Path $dlDir 'libcublas-windows-x86_64.zip'
+            Get-File ("https://developer.download.nvidia.com/compute/cuda/redist/" + $relPath) $zip
+            $tmp = Join-Path $dlDir 'libcublas'
+            if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+            Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+            foreach ($dll in 'cublas64_13.dll', 'cublasLt64_13.dll') {
+                $src = Get-ChildItem -Path $tmp -Filter $dll -Recurse | Select-Object -First 1
+                if (-not $src) { throw "в архиве NVIDIA нет $dll" }
+                Copy-Item -LiteralPath $src.FullName -Destination $basaltBin -Force
             }
-        }
-
-        Step "Basalt: Python-окружение (uv sync)"
-        if (Test-Path "$Root\Engines\Basalt\.venv\Scripts\python.exe") { Ok "Уже создано" }
-        else {
-            if (Test-Path "$Root\Engines\Basalt\.venv") { Remove-Item "$Root\Engines\Basalt\.venv" -Recurse -Force }  # недосозданное окружение
-            try {
-                $uv = $null
-                $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
-                if ($uvCmd) { $uv = $uvCmd.Source }
-                elseif (Test-Path "$env:USERPROFILE\.local\bin\uv.exe") { $uv = "$env:USERPROFILE\.local\bin\uv.exe" }
-                elseif (Test-Path "$Root\Tools\uv\uv.exe") { $uv = "$Root\Tools\uv\uv.exe" }
-                if (-not $uv) {
-                    $rel = Get-ReleaseAssets 'astral-sh/uv'
-                    $a = $rel.assets | Where-Object { $_.name -eq 'uv-x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
-                    if (-not $a) { throw "нет uv-x86_64-pc-windows-msvc.zip в релизе uv" }
-                    $zip = Join-Path $dlDir $a.name
-                    Get-File $a.browser_download_url $zip
-                    Expand-Archive -LiteralPath $zip -DestinationPath "$Root\Tools\uv" -Force
-                    $found = Get-ChildItem -Path "$Root\Tools\uv" -Filter uv.exe -Recurse | Select-Object -First 1
-                    if (-not $found) { throw "uv.exe не найден после распаковки" }
-                    $uv = $found.FullName
-                    Ok "uv $($rel.tag_name) скачан в $Root\Tools\uv"
-                }
-                Info "Создаю окружение Basalt (uv сам скачает подходящий Python, если нужно)..."
-                Push-Location "$Root\Engines\Basalt"
-                try { $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"; & $uv sync 2>&1 | ForEach-Object { Info "$_" } } finally { $ErrorActionPreference = $prevEap; Pop-Location }
-                if (Test-Path "$Root\Engines\Basalt\.venv\Scripts\python.exe") { Ok "Окружение Basalt готово" } else { throw "uv sync не создал .venv" }
-            } catch {
-                Warn "Не удалось подготовить Python-окружение Basalt: $($_.Exception.Message)"
-                Warn "Сделайте вручную: установите uv (https://docs.astral.sh/uv/getting-started/installation/), откройте PowerShell в $Root\Engines\Basalt и выполните: uv sync"
-            }
+            Remove-Item $tmp -Recurse -Force
+            Ok "cuBLAS 13 скопирован в $basaltBin"
+        } catch {
+            Warn "Не удалось скачать cuBLAS автоматически: $($_.Exception.Message)"
+            Warn "Скачайте zip 'libcublas-windows-x86_64-...' со страницы https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/ и скопируйте bin\x64\cublas64_13.dll и bin\x64\cublasLt64_13.dll в $basaltBin"
         }
     }
 
-# ---------------------------------------------------------------- 5. Сервер инструментов
-Step "Сервер инструментов для Open WebUI (сборка .exe, сайты, документы)"
-if (-not $pyExe) {
-    Warn "Пропускаю: Python не найден."
-} else {
-    try {
-        $venvPy = "$Root\Tools\build-mcp\.venv\Scripts\python.exe"
-        if (-not (Test-Path $venvPy)) {
-            Info "Создаю отдельное окружение Python (.venv)..."
-            & $pyExe -m venv "$Root\Tools\build-mcp\.venv"
-            if ($LASTEXITCODE -ne 0) { throw "не удалось создать .venv" }
+    Step "Basalt: Python-окружение (uv sync)"
+    if (Test-Path "$Root\Engines\Basalt\.venv\Scripts\python.exe") { Ok "Уже создано" }
+    else {
+        if (Test-Path "$Root\Engines\Basalt\.venv") { Remove-Item "$Root\Engines\Basalt\.venv" -Recurse -Force }  # недосозданное окружение
+        try {
+            $uv = Get-Uv
+            Info "Создаю окружение Basalt (uv сам скачает подходящий Python, если нужно)..."
+            Push-Location "$Root\Engines\Basalt"
+            try { [void](Invoke-Native $uv @('sync')) } finally { Pop-Location }
+            if (Test-Path "$Root\Engines\Basalt\.venv\Scripts\python.exe") { Ok "Окружение Basalt готово" } else { throw "uv sync не создал .venv" }
+        } catch {
+            Warn "Не удалось подготовить Python-окружение Basalt: $($_.Exception.Message)"
+            Warn "Сделайте вручную: установите uv (https://docs.astral.sh/uv/getting-started/installation/), откройте PowerShell в $Root\Engines\Basalt и выполните: uv sync"
         }
-        & $venvPy -m pip install --upgrade pip --quiet --disable-pip-version-check
-        & $venvPy -m pip install -r "$Root\Tools\build-mcp\requirements.txt" --quiet --disable-pip-version-check
-        if ($LASTEXITCODE -ne 0) { throw "pip install завершился с ошибкой" }
+    }
+}
+
+# ---------------------------------------------------------------- 5. Модуль 1: Build Tools
+if ($sel.Build -or ($prev.Build -and -not (Test-Path "$Root\Tools\build-mcp\server.py"))) {
+    Step "Модуль 1 - Build Tools: сервер инструментов для Open WebUI (порт 8086)"
+    try {
+        $venvPy = New-PyVenv "$Root\Tools\build-mcp"
+        Install-PyPackages $venvPy @('-r', "$Root\Tools\build-mcp\requirements.txt")
         Ok "Сервер инструментов готов ($venvPy)"
     } catch {
         Warn "Не удалось настроить сервер инструментов: $($_.Exception.Message)"
     }
 
-    if ($InstallOfficeLibs) {
+    if ($InstallOfficeLibs -and $pyExe) {
         Step "Библиотеки Python для .exe, презентаций, Word, Excel, PDF и графиков"
         try {
             & $pyExe -m pip install --disable-pip-version-check pyinstaller python-pptx python-docx openpyxl reportlab pillow matplotlib
@@ -344,9 +558,291 @@ if (-not $pyExe) {
             Warn "Попробуйте вручную: python -m pip install pyinstaller python-pptx python-docx openpyxl reportlab pillow matplotlib"
         }
     }
+} elseif ($prev.Build) {
+    Step "Модуль 1 - Build Tools: уже установлен, оставляю как есть"
 }
 
-# ---------------------------------------------------------------- 6. Конфиг моделей
+# ---------------------------------------------------------------- 6. Модуль 2: браузер и медиа
+function Install-MediaTools {
+    $mediaDir = "$Root\Tools\media"
+    New-Item -ItemType Directory -Force -Path $mediaDir | Out-Null
+    if (Test-Path "$mediaDir\ffmpeg.exe") { Ok "ffmpeg уже есть" }
+    else {
+        try {
+            $zip = Join-Path $dlDir 'ffmpeg-win64-gpl.zip'
+            Get-File 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-9.1.zip' $zip
+            $tmp = Join-Path $dlDir 'ffmpeg'
+            if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+            Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+            foreach ($exe in 'ffmpeg.exe', 'ffprobe.exe', 'ffplay.exe') {
+                $src = Get-ChildItem -Path $tmp -Filter $exe -Recurse | Select-Object -First 1
+                if ($src) { Copy-Item -LiteralPath $src.FullName -Destination $mediaDir -Force }
+            }
+            Remove-Item $tmp -Recurse -Force
+            if (Test-Path "$mediaDir\ffmpeg.exe") { Ok "ffmpeg установлен в $mediaDir" } else { throw "ffmpeg.exe не найден в архиве" }
+        } catch {
+            Warn "Не удалось установить ffmpeg: $($_.Exception.Message)"
+            Warn "Скачайте Windows-сборку ffmpeg (например, https://github.com/BtbN/FFmpeg-Builds/releases) и положите ffmpeg.exe и ffprobe.exe в $mediaDir"
+        }
+    }
+    if (Test-Path "$mediaDir\yt-dlp.exe") { Ok "yt-dlp уже есть" }
+    else {
+        try {
+            Get-File 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' "$mediaDir\yt-dlp.exe"
+            Ok "yt-dlp установлен в $mediaDir"
+        } catch {
+            Warn "Не удалось скачать yt-dlp: $($_.Exception.Message)"
+            Warn "Скачайте yt-dlp.exe со страницы https://github.com/yt-dlp/yt-dlp/releases и положите в $mediaDir"
+        }
+    }
+}
+
+if ($sel.Browser) {
+    Step "Модуль 2 - Браузер и медиа: ffmpeg, yt-dlp, Playwright (Chromium), faster-whisper"
+    Install-MediaTools
+    try {
+        $venvPy = New-PyVenv "$Root\Tools\build-mcp"
+        Install-PyPackages $venvPy @('-r', "$Root\Tools\build-mcp\requirements.txt")
+        Install-PyPackages $venvPy @('-r', "$Root\Tools\build-mcp\requirements-browser-media.txt")
+        Info "Скачиваю браузер Chromium для Playwright..."
+        & $venvPy -m playwright install chromium
+        if ($LASTEXITCODE -ne 0) { throw "playwright install chromium завершился с ошибкой" }
+        Set-Content -Path "$Root\Tools\build-mcp\.browser-media" -Value 'installed' -Encoding ASCII
+        Ok "Браузер и медиа готовы (инструменты browse_url, screenshot_url, transcribe_media)"
+    } catch {
+        Warn "Не удалось настроить браузер/расшифровку: $($_.Exception.Message)"
+    }
+} elseif ($prev.Browser) {
+    Step "Модуль 2 - Браузер и медиа: уже установлен, оставляю как есть"
+}
+
+# ---------------------------------------------------------------- 7. Модуль 3: голос
+if ($sel.Voice) {
+    Step "Модуль 3 - Локальный голос (порт 8087): Piper + faster-whisper"
+    if (-not (Test-Path "$Root\Tools\media\ffmpeg.exe")) { Install-MediaTools }
+    try {
+        $venvPy = New-PyVenv "$Root\Tools\voice-server"
+        Install-PyPackages $venvPy @('-r', "$Root\Tools\voice-server\requirements.txt")
+        $voices = "$Root\Tools\voice-server\voices"
+        New-Item -ItemType Directory -Force -Path $voices | Out-Null
+        foreach ($v in 'dmitri', 'irina') {
+            $base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/$v/medium/ru_RU-$v-medium.onnx"
+            [void](Get-BigFile $base $voices "ru_RU-$v-medium.onnx" 1000000)
+            [void](Get-BigFile "$base.json" $voices "ru_RU-$v-medium.onnx.json" 100)
+        }
+        Ok "Голосовой сервер готов ($venvPy). Модель распознавания речи скачается при первом использовании."
+    } catch {
+        Warn "Не удалось настроить голосовой сервер: $($_.Exception.Message)"
+    }
+} elseif ($prev.Voice) {
+    Step "Модуль 3 - Локальный голос: уже установлен, оставляю как есть"
+}
+
+# ---------------------------------------------------------------- 8. Модуль 4: vision-модель
+if ($sel.Vision) {
+    Step "Модуль 4 - Vision-модель Qwen3-VL-8B-Instruct (понимание фото и скриншотов)"
+    if ($SkipModelDownload) {
+        Info "Пропущено (-SkipModelDownload). Скачать позже:"
+        Info "  scripts\download-model.ps1 -Repo unsloth/Qwen3-VL-8B-Instruct-GGUF -File Qwen3-VL-8B-Instruct-Q6_K.gguf -SubDir Qwen3-VL-8B-Instruct"
+        Info "  scripts\download-model.ps1 -Repo unsloth/Qwen3-VL-8B-Instruct-GGUF -File mmproj-F16.gguf -SubDir Qwen3-VL-8B-Instruct"
+    } else {
+        $vdir = "$Root\Models\GGUF\Qwen3-VL-8B-Instruct"
+        [void](Get-BigFile 'https://huggingface.co/unsloth/Qwen3-VL-8B-Instruct-GGUF/resolve/main/Qwen3-VL-8B-Instruct-Q6_K.gguf' $vdir 'Qwen3-VL-8B-Instruct-Q6_K.gguf' 6000000000)
+        [void](Get-BigFile 'https://huggingface.co/unsloth/Qwen3-VL-8B-Instruct-GGUF/resolve/main/mmproj-F16.gguf' $vdir 'mmproj-F16.gguf' 1000000000)
+    }
+} elseif ($prev.Vision) {
+    Step "Модуль 4 - Vision-модель: уже скачана, оставляю как есть"
+}
+
+# ---------------------------------------------------------------- 9. Модуль 5: ComfyUI
+if ($sel.Comfy) {
+    Step "Модуль 5 - ComfyUI + Flux.1 Schnell (генерация картинок, порт 8188)"
+    $comfy = "$Root\Tools\ComfyUI"
+    try {
+        if (Test-Path "$comfy\main.py") { Ok "ComfyUI уже скачан" }
+        else {
+            $zip = Join-Path $dlDir 'ComfyUI-master.zip'
+            Get-File 'https://github.com/comfyanonymous/ComfyUI/archive/refs/heads/master.zip' $zip
+            Expand-To $zip $comfy
+            if (-not (Test-Path "$comfy\main.py")) { throw "main.py не найден после распаковки ComfyUI" }
+            Ok "ComfyUI скачан в $comfy"
+        }
+        foreach ($f in 'Start-ComfyUI.bat', 'Stop-ComfyUI.bat', 'flux1-schnell-openwebui-workflow.json') {
+            Copy-Item -LiteralPath "$FilesDir\Tools\ComfyUI\$f" -Destination "$comfy\$f" -Force
+        }
+        Ok "Start-ComfyUI.bat, Stop-ComfyUI.bat и workflow для Open WebUI скопированы"
+
+        $comfyPy = New-PyVenv $comfy
+        # выбор сборки PyTorch с CUDA: для RTX 50xx (compute capability 12.x) нужна CUDA 12.8+
+        $torchIndex = 'cu128'
+        $capNum = 0.0
+        if ($gpuCap -and [double]::TryParse($gpuCap, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$capNum)) {
+            if ($capNum -lt 12.0) { $torchIndex = 'cu126' }
+        } elseif ($gpuName -and $gpuName -notmatch 'RTX 50\d\d') {
+            $torchIndex = 'cu126'
+        }
+        Info "PyTorch с CUDA ($torchIndex) для видеокарты: $(if ($gpuName) { $gpuName } else { 'не определена' })"
+        $torchOk = $false
+        try {
+            $chk = & $comfyPy -c "import torch; print(torch.version.cuda or '')" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $chk) { $torchOk = $true; Ok "PyTorch уже установлен (CUDA $chk)" }
+        } catch { }
+        if (-not $torchOk) {
+            Install-PyPackages $comfyPy @('torch', 'torchvision', 'torchaudio', '--index-url', "https://download.pytorch.org/whl/$torchIndex")
+        }
+        Install-PyPackages $comfyPy @('-r', "$comfy\requirements.txt")
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $t = & $comfyPy -c "import torch; print('torch', torch.__version__, 'cuda_available', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')" 2>&1
+        $ErrorActionPreference = $prevEap
+        if ($LASTEXITCODE -eq 0) { Ok "$t" } else { Warn "Проверка PyTorch не прошла: $t" }
+    } catch {
+        Warn "Не удалось установить ComfyUI: $($_.Exception.Message)"
+    }
+
+    if ($SkipModelDownload) {
+        Info "Скачивание Flux.1 Schnell пропущено (-SkipModelDownload)."
+        Info "Положите flux1-schnell-fp8.safetensors в $comfy\models\checkpoints\"
+    } else {
+        $ckpt = "$comfy\models\checkpoints"
+        [void](Get-BigFile 'https://huggingface.co/Comfy-Org/flux1-schnell/resolve/main/flux1-schnell-fp8.safetensors' $ckpt 'flux1-schnell-fp8.safetensors' 17000000000)
+    }
+} elseif ($prev.Comfy) {
+    Step "Модуль 5 - ComfyUI: уже установлен, обновляю только файлы запуска"
+    foreach ($f in 'Start-ComfyUI.bat', 'Stop-ComfyUI.bat', 'flux1-schnell-openwebui-workflow.json') {
+        Copy-Item -LiteralPath "$FilesDir\Tools\ComfyUI\$f" -Destination "$Root\Tools\ComfyUI\$f" -Force
+    }
+}
+
+# пересчитываем, что реально установлено (могло не установиться из-за ошибки)
+$eff.Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
+$eff.Browser = ($eff.Build -and (Test-Path "$Root\Tools\build-mcp\.browser-media"))
+$eff.Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
+$eff.Vision  = (Test-Path "$Root\Models\GGUF\Qwen3-VL-8B-Instruct\Qwen3-VL-8B-Instruct-Q6_K.gguf")
+$eff.Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
+
+# ---------------------------------------------------------------- 10. Автонастройка Open WebUI (docker-compose.yml)
+Step "Автонастройка Open WebUI (Open-WebUI\docker-compose.yml)"
+
+function ConvertTo-YamlSingleQuoted([string]$s) {
+    $oneLine = ($s -replace "\r", '' -replace "\n", '')
+    return "'" + ($oneLine -replace "'", "''") + "'"
+}
+
+$envLines = New-Object System.Collections.ArrayList
+# формат "ключ: значение" (а не "- KEY=value"): в списочном формате docker compose оставляет кавычки внутри значения
+function Add-Env([string]$Name, [string]$Value) { [void]$envLines.Add("      " + $Name + ": " + $Value) }
+
+Add-Env 'ENABLE_OLLAMA_API' 'false'
+Add-Env 'ENABLE_OPENAI_API' 'true'
+Add-Env 'OPENAI_API_BASE_URLS' 'http://host.docker.internal:8085/v1'
+Add-Env 'OPENAI_API_KEYS' 'local'
+Add-Env 'ENABLE_WEB_SEARCH' 'true'
+Add-Env 'WEB_SEARCH_ENGINE' 'searxng'
+Add-Env 'SEARXNG_QUERY_URL' 'http://searxng:8080/search'
+Add-Env 'WEB_SEARCH_RESULT_COUNT' '5'
+Add-Env 'WEB_SEARCH_CONCURRENT_REQUESTS' '5'
+
+if ($eff.Build) {
+    $toolConn = '[{"type":"openapi","url":"http://host.docker.internal:8086","path":"openapi.json","auth_type":"none","key":"","config":{"enable":true,"access_grants":[{"principal_type":"user","principal_id":"*","permission":"read"}]},"info":{"id":"windows-build","name":"Windows Build"}}]'
+    # $$ - экранирование для docker compose (иначе он попытается подставить переменную)
+    Add-Env 'TOOL_SERVER_CONNECTIONS' ((ConvertTo-YamlSingleQuoted $toolConn) -replace '\$', '$$$$')
+}
+if ($eff.Voice) {
+    Add-Env 'AUDIO_STT_ENGINE' 'openai'
+    Add-Env 'AUDIO_STT_OPENAI_API_BASE_URL' 'http://host.docker.internal:8087/v1'
+    Add-Env 'AUDIO_STT_OPENAI_API_KEY' 'local'
+    Add-Env 'AUDIO_STT_MODEL' 'whisper-1'
+    Add-Env 'AUDIO_TTS_ENGINE' 'openai'
+    Add-Env 'AUDIO_TTS_OPENAI_API_BASE_URL' 'http://host.docker.internal:8087/v1'
+    Add-Env 'AUDIO_TTS_OPENAI_API_KEY' 'local'
+    Add-Env 'AUDIO_TTS_MODEL' 'tts-1'
+    Add-Env 'AUDIO_TTS_VOICE' 'dmitri'
+}
+if ($eff.Comfy) {
+    $wfPath = "$FilesDir\Tools\ComfyUI\flux1-schnell-openwebui-workflow.json"
+    $wfObj = Get-Content -LiteralPath $wfPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $wfJson = $wfObj | ConvertTo-Json -Depth 20 -Compress
+    $nodesJson = '[{"type":"prompt","key":"text","node_ids":["6"]},{"type":"model","key":"ckpt_name","node_ids":["4"]},{"type":"width","key":"width","node_ids":["5"]},{"type":"height","key":"height","node_ids":["5"]},{"type":"steps","key":"steps","node_ids":["3"]},{"type":"seed","key":"seed","node_ids":["3"]}]'
+    Add-Env 'ENABLE_IMAGE_GENERATION' 'true'
+    Add-Env 'IMAGE_GENERATION_ENGINE' 'comfyui'
+    Add-Env 'COMFYUI_BASE_URL' 'http://host.docker.internal:8188'
+    Add-Env 'IMAGE_GENERATION_MODEL' 'flux1-schnell-fp8.safetensors'
+    Add-Env 'IMAGE_SIZE' '1024x1024'
+    Add-Env 'IMAGE_STEPS' '4'
+    Add-Env 'COMFYUI_WORKFLOW' ((ConvertTo-YamlSingleQuoted $wfJson) -replace '\$', '$$$$')
+    Add-Env 'COMFYUI_WORKFLOW_NODES' ((ConvertTo-YamlSingleQuoted $nodesJson) -replace '\$', '$$$$')
+}
+
+$composeLines = @(
+    '# Создан автоматически установщиком install.ps1. При повторном запуске установщика файл',
+    '# пересоздаётся (предыдущая версия сохраняется рядом как docker-compose.yml.bak).',
+    'services:',
+    '  searxng:',
+    '    image: docker.io/searxng/searxng:latest',
+    '    container_name: searxng',
+    '    restart: unless-stopped',
+    '    ports:',
+    '      - "127.0.0.1:8080:8080"',
+    '    volumes:',
+    '      - ./searxng:/etc/searxng:rw',
+    '',
+    '  open-webui:',
+    '    image: ghcr.io/open-webui/open-webui:main',
+    '    container_name: open-webui',
+    '    restart: unless-stopped',
+    '    ports:',
+    '      - "3000:8080"',
+    '    extra_hosts:',
+    '      - "host.docker.internal:host-gateway"',
+    '    environment:'
+) + @($envLines) + @(
+    '    volumes:',
+    '      - open-webui:/app/backend/data',
+    '',
+    'volumes:',
+    '  open-webui:',
+    '    name: local-ai_open-webui',
+    ''
+)
+$compose = ($composeLines -join [char]10)
+
+$composeDst = "$Root\Open-WebUI\docker-compose.yml"
+$composeChanged = $true
+if (Test-Path $composeDst) {
+    $oldCompose = [System.IO.File]::ReadAllText($composeDst) -replace "\r\n", "\n"
+    if ($oldCompose -eq $compose) { $composeChanged = $false }
+    else { Copy-Item $composeDst "$composeDst.bak" -Force }
+}
+if ($composeChanged) {
+    [System.IO.File]::WriteAllText($composeDst, $compose, (New-Object System.Text.UTF8Encoding($false)))
+    Ok "$composeDst записан"
+} else {
+    Ok "$composeDst уже актуален"
+}
+
+# Был ли Open WebUI уже запущен/настроен раньше? Тогда настройки хранятся в его базе,
+# и переменные окружения применяются только к тем настройкам, которых там ещё нет.
+$owuiExisted = $false
+$dockerExe = "$Root\Docker\resources\bin\docker.exe"
+if (-not (Test-Path $dockerExe)) { $dc = Get-Command docker -ErrorAction SilentlyContinue; if ($dc) { $dockerExe = $dc.Source } else { $dockerExe = $null } }
+if ($dockerExe) {
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        $vols = & $dockerExe volume ls --format '{{.Name}}' 2>$null
+        if ($LASTEXITCODE -eq 0 -and ($vols -contains 'local-ai_open-webui')) { $owuiExisted = $true }
+        if ($composeChanged -and $owuiExisted) {
+            $running = & $dockerExe ps --format '{{.Names}}' 2>$null
+            if ($running -contains 'open-webui') {
+                Info "Пересоздаю контейнер Open WebUI с новыми настройками..."
+                Push-Location "$Root\Open-WebUI"
+                try { & $dockerExe compose up -d 2>&1 | ForEach-Object { Info "$_" } } finally { Pop-Location }
+            }
+        }
+    } catch { }
+    $ErrorActionPreference = $prevEap
+}
+
+# ---------------------------------------------------------------- 11. Конфиг моделей
 Step "Обновляю список моделей (config.yaml)"
 try {
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$Root\Router\sync-models.ps1"
@@ -354,15 +850,48 @@ try {
     Warn "sync-models.ps1 завершился с ошибкой: $($_.Exception.Message)"
 }
 
+# запоминаем выбранные модули (только для справки)
+try {
+    $state = [ordered]@{ updated = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); selected = $sel; installed = $eff }
+    [System.IO.File]::WriteAllText("$Root\install-modules.json", ($state | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+} catch { }
+
 # ---------------------------------------------------------------- Итог
 Write-Host ""
 Write-Host "==================================================" -ForegroundColor Green
 Write-Host " Установка завершена." -ForegroundColor Green
 Write-Host "==================================================" -ForegroundColor Green
 Write-Host ""
+Write-Host "Установленные модули:" -ForegroundColor Cyan
+Write-Host "  База: Open WebUI + SearXNG, llama-swap, Basalt, llama-server"
+if ($eff.Build)   { Write-Host "  1. Build Tools (порт 8086)" }
+if ($eff.Browser) { Write-Host "  2. Браузер и медиа (Playwright, ffmpeg, yt-dlp, faster-whisper)" }
+if ($eff.Voice)   { Write-Host "  3. Локальный голос (порт 8087)" }
+if ($eff.Vision)  { Write-Host "  4. Vision-модель Qwen3-VL-8B-Instruct-Q6_K" }
+if ($eff.Comfy)   { Write-Host "  5. ComfyUI + Flux.1 Schnell (порт 8188)" }
+Write-Host ""
+Write-Host "Автонастройка Open WebUI (через docker-compose.yml):" -ForegroundColor Cyan
+Write-Host "  [авто] Подключение к моделям: http://host.docker.internal:8085/v1, ключ local; Ollama выключена"
+Write-Host "  [авто] Поиск в интернете через SearXNG"
+if ($eff.Build) { Write-Host "  [авто] Коннектор инструментов Windows Build: http://host.docker.internal:8086" }
+if ($eff.Voice) { Write-Host "  [авто] Голос: распознавание и озвучка через http://host.docker.internal:8087/v1 (голос dmitri)" }
+if ($eff.Comfy) { Write-Host "  [авто] Картинки: ComfyUI http://host.docker.internal:8188, Flux.1 Schnell, 1024x1024, 4 шага, workflow и ID узлов" }
+if ($owuiExisted) {
+    Write-Host ""
+    Warn "Open WebUI уже запускался на этом компьютере раньше, поэтому часть настроек могла сохраниться в его базе."
+    Warn "Если что-то из списка выше не появилось, проверьте вручную (README, раздел «Автонастройка Open WebUI»):"
+    Warn "  Подключения: URL http://host.docker.internal:8085/v1, ключ local; Ollama API выключить."
+    if ($eff.Build) { Warn "  Интеграции -> Коннекторы: OpenAPI, URL http://host.docker.internal:8086, вход «Нет»." }
+    if ($eff.Voice) { Warn "  Аудио: STT и TTS - движок OpenAI, URL http://host.docker.internal:8087/v1, ключ local, модели whisper-1 и tts-1, голос dmitri." }
+    if ($eff.Comfy) { Warn "  Изображения: включить генерацию; подключение ComfyUI http://host.docker.internal:8188; workflow $Root\Tools\ComfyUI\flux1-schnell-openwebui-workflow.json; узлы 6/4/5/5/3/3." }
+} else {
+    Write-Host "  При первом запуске эти настройки применятся сами. Останется только создать учётную запись администратора."
+}
+Write-Host ""
 Write-Host "Что дальше:"
-Write-Host "  1. Скачайте модель, например:"
-Write-Host "     powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Repo da-z/Qwen4-35B-A3B-Uncensored-NVFP4-Basalt -File Qwen4-35B-A3B-Uncensored-NVFP4.basalt"
+Write-Host "  1. Скачайте основную модель, например:"
+Write-Host "     powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Repo da-z/Qwen4-35B-A3B-Uncensored-NVFP4-Basalt -File Qwen4-35B-A3B-Uncensored-NVFP4.basalt -Root `"$Root`""
 Write-Host "  2. Запустите $Root\Start-AI.bat - откроется чат http://localhost:3000"
-Write-Host "  3. Один раз настройте Open WebUI в браузере (README, Шаг 4)."
+if ($eff.Comfy) { Write-Host "  3. Для картинок запустите $Root\Tools\ComfyUI\Start-ComfyUI.bat" }
+Write-Host "  Чтобы позже добавить модуль, запустите установщик ещё раз, например: .\install.ps1 -WithComfyUI"
 Write-Host "  Проекты, сайты, документы и .exe, созданные моделью, будут лежать в $Root\Projects"
