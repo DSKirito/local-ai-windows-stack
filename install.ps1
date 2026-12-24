@@ -1011,25 +1011,37 @@ if ($canAsk -and -not $SkipModelDownload -and -not $SkipDownloads -and (Test-Pat
     Write-Host "  Скачать модель прямо сейчас?" -ForegroundColor Cyan
     Write-Host "    1. Qwen4-35B-A3B-Uncensored-NVFP4  (Basalt, ~32 ГБ - без цензуры, фото + видео, для RTX 50)"
     Write-Host "    2. Qwen4-35B-A3B-NVFP4             (Basalt, ~32 ГБ - стандартная, фото + видео, для RTX 50)"
-    Write-Host "    3. Показать весь список из 14 моделей и ввести короткое имя"
-    Write-Host "    4. Пропустить (скачаю позже)"
-    $defaultChoice = if ($existing.Count -gt 0) { '4' } else { '1' }
+    Write-Host "    3. Qwen4-35B-A3B GGUF Q4_K_M       (llama-server, ~35 ГБ - высокое качество, картинки, для RTX 30/40, AMD и ноутбуков с 32+ ГБ RAM)"
+    Write-Host "    4. Qwen4-35B-A3B GGUF IQ2_XS       (llama-server, ~24,5 ГБ - компактная Qwen4, картинки, для видеокарт с 16 ГБ без RTX 50)"
+    Write-Host "    5. Показать весь список из 16 моделей и ввести короткое имя"
+    Write-Host "    6. Пропустить (скачаю позже)"
+    $rtx50 = $false
+    if ($gpuCap) { try { $rtx50 = ([version]$gpuCap -ge [version]'12.0') } catch { } }
+    elseif ($gpuName -match 'RTX 50\d\d') { $rtx50 = $true }
+    if ($existing.Count -gt 0) { $defaultChoice = '6' }
+    elseif ($rtx50) { $defaultChoice = '1' }
+    else {
+        $defaultChoice = '4'
+        Info "Видеокарта не RTX 50-й серии: модели Basalt (пункты 1-2) на ней не запустятся. Подойдут варианты 3-4 (Qwen4 в формате GGUF)."
+    }
     $mc = ''
-    while (@('1', '2', '3', '4') -notcontains $mc) {
-        $mc = (Read-Host "  Ваш выбор [1-4, Enter = $defaultChoice]").Trim()
+    while (@('1', '2', '3', '4', '5', '6') -notcontains $mc) {
+        $mc = (Read-Host "  Ваш выбор [1-6, Enter = $defaultChoice]").Trim()
         if ($mc -eq '') { $mc = $defaultChoice }
     }
     $modelName = ''
     switch ($mc) {
         '1' { $modelName = 'qwen4-uncensored' }
         '2' { $modelName = 'qwen4' }
-        '3' {
+        '3' { $modelName = 'qwen4-gguf' }
+        '4' { $modelName = 'qwen4-gguf-compact' }
+        '5' {
             & $dlScript -List
             $modelName = (Read-Host "  Введите короткое имя модели из списка (или Enter, чтобы пропустить)").Trim().ToLower()
         }
     }
     if ($modelName) {
-        if ($gpuShown -eq $false -and $modelName -like 'qwen4*') {
+        if ($gpuShown -eq $false -and $modelName -like 'qwen4*' -and $modelName -notlike 'qwen4-gguf*') {
             Warn "Модели .basalt работают только на NVIDIA RTX 50-й серии, а видеокарта NVIDIA не обнаружена."
         }
         Write-Host ""
