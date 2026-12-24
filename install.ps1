@@ -195,6 +195,142 @@ if ($WithVisionModel) { Info "-WithVisionModel больше не нужен: о�
 $kept = @($sel.Keys | Where-Object { $prev[$_] -and -not $sel[$_] })
 if ($kept.Count -gt 0) { Info ("Ранее установленные модули сохраняются: " + ($kept -join ', ')) }
 
+# ---------------------------------------------------------------- Проверка перед установкой
+Step "Проверка перед установкой (Docker, WSL 2, видеокарта, место на диске)"
+$canAsk = -not $NonInteractive
+try { if ([Console]::IsInputRedirected) { $canAsk = $false } } catch { }
+
+# --- Docker ---
+$dockerExe = $null
+foreach ($c in @("$Root\Docker\resources\bin\docker.exe", "$env:ProgramFiles\Docker\Docker\resources\bin\docker.exe")) {
+    if ($c -and (Test-Path -LiteralPath $c)) { $dockerExe = $c; break }
+}
+if (-not $dockerExe) {
+    $dc = Get-Command docker.exe -ErrorAction SilentlyContinue
+    if (-not $dc) { $dc = Get-Command docker -ErrorAction SilentlyContinue }
+    if ($dc) { $dockerExe = $dc.Source }
+}
+$dockerReady = $false
+if ($dockerExe) {
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & $dockerExe info --format '{{.ServerVersion}}' 2>$null | Out-Null; $dockerReady = ($LASTEXITCODE -eq 0) } catch { $dockerReady = $false }
+    $ErrorActionPreference = $prevEap
+    if ($dockerReady) {
+        Ok "Docker найден и запущен: $dockerExe"
+    } else {
+        Warn "Docker Desktop установлен, но сейчас не запущен: $dockerExe"
+        Info "Это не мешает установке. Запустите Docker Desktop из меню Пуск или просто запустите Start-AI.bat - он запустит Docker сам."
+    }
+} else {
+    Warn "Docker Desktop не найден. Без него не запустятся Open WebUI (чат в браузере) и SearXNG (поиск в интернете)."
+    Info "Docker Desktop работает через WSL 2. Остальную часть $Root можно установить уже сейчас, а Docker поставить позже."
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    $installedDocker = $false
+    if ($winget -and $canAsk) {
+        if (Read-YesNo "Установить Docker Desktop автоматически через winget (в стандартную папку Program Files)?" $true) {
+            Info "Устанавливаю Docker Desktop. Windows может попросить разрешение администратора - согласитесь."
+            $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try {
+                & winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
+                if ($LASTEXITCODE -eq 0) { $installedDocker = $true; Ok "Docker Desktop установлен" }
+                else { Warn "winget завершился с кодом $LASTEXITCODE. Docker можно поставить вручную (см. ниже)." }
+            } catch { Warn "Не удалось запустить winget: $($_.Exception.Message)" }
+            $ErrorActionPreference = $prevEap
+            if ($installedDocker) {
+                Warn "Если WSL 2 ещё не был включён, перезагрузите компьютер после установки."
+                Info "После перезагрузки запустите Docker Desktop из меню Пуск и примите условия."
+            }
+        } else {
+            Info "Хорошо, Docker можно поставить позже."
+        }
+    }
+    if (-not $installedDocker) {
+        Info "Скачать Docker Desktop: https://www.docker.com/products/docker-desktop/"
+        Info "Или командой: winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements"
+        Info "Чтобы поставить Docker в $Root\Docker, запустите установщик так: `"Docker Desktop Installer.exe`" install --installation-dir=$Root\Docker"
+        Info "Если WSL 2 ещё не был включён, после установки Docker перезагрузите компьютер."
+    }
+}
+
+# --- WSL 2 ---
+$wsl = Get-Command wsl.exe -ErrorAction SilentlyContinue
+if (-not $wsl) {
+    Warn "WSL не найден. Docker Desktop нужен WSL 2: выполните в PowerShell от имени администратора команду wsl --install и перезагрузите компьютер."
+} else {
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        $ws = (& wsl.exe --status 2>&1 | Out-String) -replace "`0", ""
+        $wslCode = $LASTEXITCODE
+    } catch { $ws = ''; $wslCode = 1 }
+    $ErrorActionPreference = $prevEap
+    if ($wslCode -eq 0) { Ok "WSL установлен (нужен для Docker Desktop)" }
+    else { Warn "WSL 2, похоже, не включён. Для Docker Desktop выполните в PowerShell от имени администратора: wsl --install  и перезагрузите компьютер." }
+}
+
+# --- Видеокарта ---
+$gpuName = ''
+$gpuCap = ''
+$nvsmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+if (-not $nvsmi -and (Test-Path "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe")) { $nvsmi = Get-Item "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe" }
+if (-not $nvsmi -and (Test-Path "$env:SystemRoot\System32\nvidia-smi.exe")) { $nvsmi = Get-Item "$env:SystemRoot\System32\nvidia-smi.exe" }
+$gpuShown = $false
+if ($nvsmi) {
+    $nvsmiPath = if ($nvsmi.Source) { $nvsmi.Source } else { $nvsmi.FullName }
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        $g = (& $nvsmiPath --query-gpu=name,memory.total,compute_cap --format=csv,noheader 2>$null) | Select-Object -First 1
+        if ($LASTEXITCODE -eq 0 -and $g) {
+            $parts = $g -split ','
+            $gpuName = $parts[0].Trim()
+            $mem = if ($parts.Count -ge 2) { $parts[1].Trim() } else { '' }
+            if ($parts.Count -ge 3) { $gpuCap = $parts[2].Trim() }
+            Ok ("Видеокарта: $gpuName, видеопамять: $mem")
+            $gpuShown = $true
+            if ($gpuCap -and ([version]$gpuCap -lt [version]'12.0')) {
+                Info "Это не RTX 50-й серии: модели .basalt (Basalt) на ней не запустятся. Используйте модели .gguf (см. README, шаг 3)."
+            }
+        }
+    } catch { }
+    $ErrorActionPreference = $prevEap
+}
+if (-not $gpuShown) {
+    Warn "Видеокарта NVIDIA не обнаружена (nvidia-smi не найден или не ответил)."
+    Info "Если у вас AMD Radeon: Basalt не работает, а модели .gguf можно запускать на видеокарте через Vulkan - см. раздел README «Что будет, если у вас видеокарта AMD?»."
+    Info "Basalt (модели .basalt) работает только на NVIDIA RTX 50-й серии."
+}
+
+# --- Место на диске ---
+try {
+    $driveRoot = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($Root + '\'))
+    $drv = New-Object System.IO.DriveInfo($driveRoot)
+    $freeGb = $drv.AvailableFreeSpace / 1GB
+    Info ("Свободно на диске {0} {1:N1} ГБ" -f $drv.Name, $freeGb)
+    $needGb = 10
+    if ($eff.Build)   { $needGb += 1 }
+    if ($eff.Browser) { $needGb += 2 }
+    if ($eff.Voice)   { $needGb += 1 }
+    if ($eff.Comfy -and -not $prev.Comfy) { $needGb += 25 }
+    $haveModel = $false
+    foreach ($d in @("$Root\Models\Basalt", "$Root\Models\GGUF")) {
+        if (Test-Path $d) {
+            $mf = @(Get-ChildItem -LiteralPath $d -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.basalt', '.gguf' -and $_.Length -gt 100MB })
+            if ($mf.Count -gt 0) { $haveModel = $true }
+        }
+    }
+    if (-not $haveModel) { $needGb += 32 }
+    $what = "движки (~10 ГБ)"
+    if ($eff.Comfy -and -not $prev.Comfy) { $what += " + ComfyUI (~25 ГБ)" }
+    if (-not $haveModel) { $what += " + модель, например Qwen4 (~32 ГБ)" }
+    if ($freeGb -lt $needGb) {
+        Warn ("Места может не хватить: для выбранных модулей желательно около $needGb ГБ ($what), а свободно {0:N1} ГБ." -f $freeGb)
+        Info "Освободите место или поставьте сборку на другой диск: Install.bat -Root D:\AI"
+    } else {
+        Ok ("Места достаточно: желательно около $needGb ГБ ($what)")
+    }
+} catch {
+    Info "Не удалось проверить свободное место на диске: $($_.Exception.Message)"
+}
+
 # ---------------------------------------------------------------- 1. Папки
 Step "Создаю структуру папок"
 $dirs = @(
@@ -255,9 +391,6 @@ if ($eff.Voice) {
 
 # ---------------------------------------------------------------- 3. Проверки
 Step "Проверяю программы, которые должны быть установлены заранее"
-$dockerOk = (Test-Path "$Root\Docker\resources\bin\docker.exe") -or (Test-Path "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe") -or [bool](Get-Command docker -ErrorAction SilentlyContinue)
-if ($dockerOk) { Ok "Docker найден" } else { Warn "Docker Desktop не найден. Установите его (см. README, Шаг 1) - без него не запустятся Open WebUI и SearXNG." }
-
 $pyExe = $null
 foreach ($c in 'py', 'python', 'python3') {
     $cmd = Get-Command $c -ErrorAction SilentlyContinue
@@ -272,22 +405,6 @@ foreach ($c in 'py', 'python', 'python3') {
     } catch { }
 }
 if ($pyExe) { Ok "Python: $pyExe" } else { Warn "Python 3.10+ не найден. Модули на Python (инструменты, голос) не будут установлены. Установите Python (README, Шаг 1) и запустите install.ps1 снова." }
-
-$gpuName = ''
-$gpuCap = ''
-if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-    try {
-        $g = (& nvidia-smi --query-gpu=name,memory.total,compute_cap --format=csv,noheader) | Select-Object -First 1
-        Ok ("Видеокарта: " + $g)
-        $parts = $g -split ','
-        $gpuName = $parts[0].Trim()
-        if ($parts.Count -ge 3) { $gpuCap = $parts[2].Trim() }
-    } catch {
-        try { Ok ("Видеокарта: " + ((& nvidia-smi --query-gpu=name,memory.total --format=csv,noheader) -join '; ')) } catch { }
-    }
-} else {
-    Warn "nvidia-smi не найден. Нужна видеокарта NVIDIA с установленным драйвером."
-}
 
 # ---------------------------------------------------------------- 4. Загрузки
 $dlDir = Join-Path $Root 'Tools\_downloads'
@@ -874,6 +991,60 @@ try {
     [System.IO.File]::WriteAllText("$Root\install-modules.json", ($state | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
 } catch { }
 
+# ---------------------------------------------------------------- Скачивание модели (по желанию)
+$dlScript = Join-Path $PSScriptRoot 'scripts\download-model.ps1'
+if ($canAsk -and -not $SkipModelDownload -and -not $SkipDownloads -and (Test-Path -LiteralPath $dlScript)) {
+    $existing = @()
+    foreach ($d in @("$Root\Models\Basalt", "$Root\Models\GGUF")) {
+        if (Test-Path $d) {
+            $existing += @(Get-ChildItem -LiteralPath $d -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.basalt', '.gguf' -and $_.Name -notmatch '(?i)mmproj' -and $_.Length -gt 100MB })
+        }
+    }
+    Step "Модель для чата"
+    if ($existing.Count -gt 0) {
+        Info ("Уже скачаны модели: " + (($existing | ForEach-Object { $_.Name }) -join ', '))
+        Info "Можно скачать ещё одну или пропустить."
+    } else {
+        Info "Моделей пока нет. Без модели чат работать не будет."
+    }
+    Write-Host ""
+    Write-Host "  Скачать модель прямо сейчас?" -ForegroundColor Cyan
+    Write-Host "    1. Qwen4-35B-A3B-Uncensored-NVFP4  (Basalt, ~32 ГБ - без цензуры, фото + видео, для RTX 50)"
+    Write-Host "    2. Qwen4-35B-A3B-NVFP4             (Basalt, ~32 ГБ - стандартная, фото + видео, для RTX 50)"
+    Write-Host "    3. Показать весь список из 14 моделей и ввести короткое имя"
+    Write-Host "    4. Пропустить (скачаю позже)"
+    $defaultChoice = if ($existing.Count -gt 0) { '4' } else { '1' }
+    $mc = ''
+    while (@('1', '2', '3', '4') -notcontains $mc) {
+        $mc = (Read-Host "  Ваш выбор [1-4, Enter = $defaultChoice]").Trim()
+        if ($mc -eq '') { $mc = $defaultChoice }
+    }
+    $modelName = ''
+    switch ($mc) {
+        '1' { $modelName = 'qwen4-uncensored' }
+        '2' { $modelName = 'qwen4' }
+        '3' {
+            & $dlScript -List
+            $modelName = (Read-Host "  Введите короткое имя модели из списка (или Enter, чтобы пропустить)").Trim().ToLower()
+        }
+    }
+    if ($modelName) {
+        if ($gpuShown -eq $false -and $modelName -like 'qwen4*') {
+            Warn "Модели .basalt работают только на NVIDIA RTX 50-й серии, а видеокарта NVIDIA не обнаружена."
+        }
+        Write-Host ""
+        Info "Если загрузка оборвётся, запустите установщик ещё раз или выполните ту же команду скачивания - она продолжится с места остановки."
+        try {
+            & $dlScript -Model $modelName -Root $Root
+            if ($LASTEXITCODE -ne 0) { Warn "Модель не скачана. Её можно скачать позже: scripts\download-model.ps1 -List" }
+        } catch {
+            Warn "Не удалось скачать модель: $($_.Exception.Message)"
+        }
+    } else {
+        Info "Модель можно скачать позже: scripts\download-model.ps1 -List покажет список."
+    }
+}
+
 # ---------------------------------------------------------------- Итог
 Write-Host ""
 Write-Host "==================================================" -ForegroundColor Green
@@ -906,9 +1077,10 @@ if ($owuiExisted) {
 }
 Write-Host ""
 Write-Host "Что дальше:"
-Write-Host "  1. Скачайте основную модель, например:"
-Write-Host "     powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Repo da-z/Qwen4-35B-A3B-Uncensored-NVFP4-Basalt -File Qwen4-35B-A3B-Uncensored-NVFP4.basalt -Root `"$Root`""
+Write-Host "  1. Если модели ещё нет, скачайте её, например:"
+Write-Host "     powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Model qwen4 -Root `"$Root`""
+Write-Host "     (список моделей: .\scripts\download-model.ps1 -List)"
 Write-Host "  2. Запустите $Root\Start-AI.bat - откроется чат http://localhost:3000"
 if ($eff.Comfy) { Write-Host "  3. Для картинок запустите $Root\Tools\ComfyUI\Start-ComfyUI.bat" }
-Write-Host "  Чтобы позже добавить модуль, запустите установщик ещё раз, например: .\install.ps1 -WithComfyUI"
+Write-Host "  Чтобы позже добавить модуль, запустите Install.bat ещё раз (или .\install.ps1 -WithComfyUI)"
 Write-Host "  Проекты, сайты, документы и .exe, созданные моделью, будут лежать в $Root\Projects"
