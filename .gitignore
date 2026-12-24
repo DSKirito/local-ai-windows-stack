@@ -1,0 +1,17 @@
+# Модели и большие бинарники не храним в репозитории
+*.basalt
+*.gguf
+*.exe
+*.dll
+*.zip
+*.log
+*.vhdx
+.venv/
+__pycache__/
+*.bak
+Tools/_downloads/
+
+# Системный мусор
+Thumbs.db
+Desktop.ini
+.DS_Store
