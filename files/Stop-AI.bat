@@ -6,9 +6,10 @@ set "ROOT=%~dp0"
 if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 
 rem Optional modules: stopping a port that is not listening does nothing, so skipped modules cause no errors.
-echo [*] Stopping build tool server (port 8086), voice server (port 8087) and ComfyUI (port 8188), if running...
+echo [*] Stopping build tool server (port 8086), voice server (port 8087), KOMPAS-3D MCP (port 8088) and ComfyUI (port 8188), if running...
 for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:":8086 .*LISTENING"') do taskkill /f /t /pid %%p >nul 2>nul
 for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:":8087 .*LISTENING"') do taskkill /f /t /pid %%p >nul 2>nul
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:":8088 .*LISTENING"') do taskkill /f /t /pid %%p >nul 2>nul
 for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:":8188 .*LISTENING"') do taskkill /f /t /pid %%p >nul 2>nul
 
 echo [*] Stopping llama-swap and model engines...
