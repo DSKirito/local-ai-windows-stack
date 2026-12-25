@@ -10,6 +10,7 @@
     2. Браузер и медиа                     - Playwright/Chromium, ffmpeg, yt-dlp, faster-whisper (включает модуль 1)
     3. Локальный голос (порт 8087)         - Piper (dmitri, irina) + faster-whisper
     4. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
+    5. КОМПАС-3D (kompas-mcp, порт 8088)   - экспериментально, выключен по умолчанию, нужен установленный КОМПАС-3D
 
   База сама включает зрение Basalt: модели .basalt (например, Qwen4-35B-A3B-NVFP4) запускаются
   с --vision dynamic, а в <Root>\Engines\Basalt\bin кладутся общие библиотеки FFmpeg 9.1.
@@ -58,6 +59,10 @@
 .EXAMPLE
   # позже добавить только ComfyUI
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithComfyUI -NonInteractive
+
+.EXAMPLE
+  # добавить экспериментальный модуль КОМПАС-3D (kompas-mcp)
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithKompas -NonInteractive
 #>
 [CmdletBinding()]
 param(
@@ -70,6 +75,7 @@ param(
     [switch]$WithVoice,
     [switch]$WithVisionModel,   # устарел: зрение уже встроено в Basalt (--vision dynamic); параметр ничего не делает
     [switch]$WithComfyUI,
+    [switch]$WithKompas,        # экспериментальный модуль КОМПАС-3D (kompas-mcp, порт 8088), выключен по умолчанию
     [switch]$NonInteractive,
     [switch]$SkipDownloads,
     [switch]$SkipModelDownload,
@@ -98,7 +104,7 @@ if (-not (Test-Path $FilesDir)) {
 }
 
 # ================================================================ Выбор модулей
-$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false }
+$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false }
 
 function Read-YesNo([string]$Question, [bool]$Default) {
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
@@ -113,9 +119,9 @@ function Read-YesNo([string]$Question, [bool]$Default) {
 
 function Set-Preset([string]$p) {
     switch ($p) {
-        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false }
-        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false }
-        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true }
+        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false }
+        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false }
+        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false }
     }
 }
 
@@ -139,17 +145,19 @@ function Show-ModuleMenu {
         '2' { Set-Preset 'Recommended' }
         '3' { Set-Preset 'Full' }
         '4' {
+            $script:manualModules = $true
             Write-Host ""
             Write-Host "  Отвечайте Y (да) или N (нет). Enter - ответ по умолчанию."
             $sel.Build   = Read-YesNo "Модуль 1 - Build Tools: файлы в Projects, сборка .exe, сайты, презентации/Word/Excel/PDF (порт 8086, ~0,3 ГБ)?" $true
             $sel.Browser = Read-YesNo "Модуль 2 - Браузер и медиа: открывать сайты, скриншоты, ffmpeg, yt-dlp, расшифровка аудио/видео (~1,5 ГБ; включает модуль 1)?" $true
             $sel.Voice   = Read-YesNo "Модуль 3 - Локальный голос: озвучка на русском (Piper: dmitri, irina) и распознавание речи (порт 8087, ~1 ГБ, работает на процессоре)?" $true
             $sel.Comfy   = Read-YesNo "Модуль 4 - ComfyUI + Flux.1 Schnell: генерация картинок из чата (~20-25 ГБ, рекомендуется 16 ГБ видеопамяти)?" $false
+            $sel.Kompas  = Read-YesNo "Модуль 5 - КОМПАС-3D (kompas-mcp, ЭКСПЕРИМЕНТАЛЬНО): управление КОМПАС-3D из чата (порт 8088, нужен установленный КОМПАС-3D)?" $false
         }
     }
 }
 
-$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI
+$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas
 if ($Preset) {
     Set-Preset $Preset
     if ($anyFlag) {
@@ -170,6 +178,15 @@ if ($Preset) {
     try { if ([Console]::IsInputRedirected) { $interactive = $false } } catch { }
     if ($interactive) { Show-ModuleMenu } else { Set-Preset 'Recommended' }
 }
+# КОМПАС-3D ставится только по явному выбору: флаг -WithKompas или ответ «да» в меню.
+# Ни один готовый набор (Base, Recommended, Full) его не включает.
+if ($WithKompas) { $sel.Kompas = $true }
+$menuShown = $false
+try { if ($interactive) { $menuShown = $true } } catch { }
+if ($menuShown -and -not $script:manualModules -and -not $WithKompas -and -not $NonInteractive) {
+    Write-Host ""
+    $sel.Kompas = Read-YesNo "Дополнительно: модуль 5 - КОМПАС-3D (kompas-mcp, ЭКСПЕРИМЕНТАЛЬНО, порт 8088, нужен установленный КОМПАС-3D)?" $false
+}
 if ($sel.Browser) { $sel.Build = $true }   # браузер и медиа - это дополнительные инструменты build-mcp
 
 # Модули, установленные раньше, не отключаем при повторном запуске
@@ -178,6 +195,7 @@ $prev = [ordered]@{
     Browser = (Test-Path "$Root\Tools\build-mcp\.browser-media")
     Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
     Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
+    Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
 }
 $eff = [ordered]@{}
 foreach ($k in @($sel.Keys)) { $eff[$k] = [bool]($sel[$k] -or $prev[$k]) }
@@ -191,6 +209,7 @@ Write-Host ("  1. Build Tools (порт 8086)        " + (YesNo $sel.Build))
 Write-Host ("  2. Браузер и медиа                " + (YesNo $sel.Browser))
 Write-Host ("  3. Локальный голос (порт 8087)    " + (YesNo $sel.Voice))
 Write-Host ("  4. ComfyUI + Flux.1 Schnell       " + (YesNo $sel.Comfy))
+Write-Host ("  5. КОМПАС-3D (экспериментально)   " + (YesNo $sel.Kompas))
 if ($WithVisionModel) { Info "-WithVisionModel больше не нужен: основная модель .basalt на Basalt уже понимает фото и видео (--vision dynamic). Отдельная vision-модель не скачивается." }
 $kept = @($sel.Keys | Where-Object { $prev[$_] -and -not $sel[$_] })
 if ($kept.Count -gt 0) { Info ("Ранее установленные модули сохраняются: " + ($kept -join ', ')) }
@@ -349,6 +368,7 @@ if ($eff.Build)   { $dirs += "$Root\Tools\build-mcp" }
 if ($eff.Browser) { $dirs += "$Root\Tools\media" }
 if ($eff.Voice)   { $dirs += "$Root\Tools\voice-server\voices" }
 if ($eff.Comfy)   { $dirs += "$Root\Tools\ComfyUI" }
+if ($eff.Kompas)  { $dirs += "$Root\Tools\kompas-mcp" }
 foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 Ok "Папки готовы"
 
@@ -849,11 +869,102 @@ if ($sel.Comfy) {
     }
 }
 
+# ---------------------------------------------------------------- 9. Модуль 5: КОМПАС-3D (kompas-mcp, экспериментально)
+function Find-KompasPython {
+    # возвращает @{ Kind = 'uv'|'exe'; Value = ... } для Python 3.13, 3.12 или 3.11
+    $uv = $null
+    try { $uv = Get-Uv } catch { }
+    foreach ($v in '3.13', '3.12', '3.11') {
+        if ($uv) {
+            $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try { $found = & $uv python find $v 2>$null } catch { $found = $null }
+            $ErrorActionPreference = $prevEap
+            if ($LASTEXITCODE -eq 0 -and $found) { return @{ Kind = 'uv'; Value = $v; Uv = $uv } }
+        }
+        if (Get-Command py -ErrorAction SilentlyContinue) {
+            $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try { $exe = & py "-$v" -c "import sys; print(sys.executable)" 2>$null } catch { $exe = $null }
+            $ErrorActionPreference = $prevEap
+            if ($LASTEXITCODE -eq 0 -and $exe -and (Test-Path $exe.Trim())) { return @{ Kind = 'exe'; Value = $exe.Trim() } }
+        }
+    }
+    # Python 3.13 ещё нет: пусть uv сам его скачает
+    if ($uv) { return @{ Kind = 'uv'; Value = '3.13'; Uv = $uv } }
+    if ($pyExe) {
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $ver = & $pyExe -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null } catch { $ver = '' }
+        $ErrorActionPreference = $prevEap
+        if (@('3.11', '3.12', '3.13') -contains "$ver".Trim()) { return @{ Kind = 'exe'; Value = $pyExe } }
+    }
+    return $null
+}
+
+function Test-KompasInstalled {
+    foreach ($p in 'C:\Program Files\ASCON', 'C:\Program Files (x86)\ASCON') {
+        if (Test-Path $p) { if (@(Get-ChildItem -LiteralPath $p -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'KOMPAS|КОМПАС' }).Count -gt 0) { return $true } }
+    }
+    if (Test-Path 'HKLM:\SOFTWARE\ASCON\KOMPAS-3D') { return $true }
+    foreach ($id in 'Kompas.Application.7', 'Kompas.Application.5') {
+        if (Test-Path "Registry::HKEY_CLASSES_ROOT\$id") { return $true }
+    }
+    return $false
+}
+
+if ($sel.Kompas -or $prev.Kompas) {
+    $kd = "$Root\Tools\kompas-mcp"
+    if ($sel.Kompas) { Step "Модуль 5 - КОМПАС-3D (kompas-mcp, экспериментально, порт 8088)" }
+    else { Step "Модуль 5 - КОМПАС-3D (kompas-mcp): уже установлен, обновляю только файлы запуска" }
+    try {
+        New-Item -ItemType Directory -Force -Path $kd | Out-Null
+        if ($sel.Kompas) {
+            if (Test-KompasInstalled) { Ok "КОМПАС-3D найден на этом компьютере" }
+            else { Warn "КОМПАС-3D не найден на этом компьютере. Модуль будет установлен, но заработает только после установки КОМПАС-3D." }
+            if (Test-Path "$kd\server.py") { Ok "kompas-mcp уже скачан" }
+            elseif ($SkipDownloads) { throw "kompas-mcp не скачан, а загрузка пропущена (-SkipDownloads)" }
+            else {
+                $zip = Join-Path $dlDir 'kompas-mcp-main.zip'
+                Get-File 'https://github.com/noki1928/kompas-mcp/archive/refs/heads/main.zip' $zip
+                Expand-To $zip $kd
+                if (-not (Test-Path "$kd\server.py")) { throw "server.py не найден после распаковки kompas-mcp" }
+                Ok "kompas-mcp (noki1928/kompas-mcp) скачан в $kd"
+            }
+        }
+        foreach ($f in 'Start-Kompas-MCP.bat', 'Stop-Kompas-MCP.bat') {
+            Copy-Item -LiteralPath "$FilesDir\Tools\kompas-mcp\$f" -Destination "$kd\$f" -Force
+        }
+        Ok "Start-Kompas-MCP.bat и Stop-Kompas-MCP.bat скопированы"
+
+        if ($sel.Kompas -and (Test-Path "$kd\server.py")) {
+            $kpy = "$kd\.venv\Scripts\python.exe"
+            if (-not (Test-Path $kpy)) {
+                $kp = Find-KompasPython
+                if (-not $kp) { throw "не найден Python 3.11-3.13 и нет uv, чтобы его скачать" }
+                if ($kp.Kind -eq 'uv') {
+                    Info "Создаю .venv на Python $($kp.Value) (через uv)..."
+                    [void](Invoke-Native $kp.Uv @('venv', '--python', $kp.Value, (Join-Path $kd '.venv')))
+                } else {
+                    Info "Создаю .venv из $($kp.Value)..."
+                    & $kp.Value -m venv (Join-Path $kd '.venv')
+                }
+                if (-not (Test-Path $kpy)) { throw "не удалось создать $kd\.venv" }
+            }
+            Ok ("Python окружения: " + (& $kpy --version 2>&1))
+            Install-PyPackages $kpy @('-r', "$kd\requirements.txt", 'mcpo')
+            if (Test-Path "$kd\.venv\Scripts\mcpo.exe") { Ok "mcp, pywin32, Pillow и mcpo установлены" } else { Warn "mcpo.exe не найден в $kd\.venv\Scripts" }
+            Info "KOMPAS_ALLOW_SCRIPTS не задаётся: выполнение произвольных Python-скриптов в КОМПАС остаётся выключенным."
+            Info "Запуск вручную, когда нужен: $kd\Start-Kompas-MCP.bat (остановка: Stop-Kompas-MCP.bat)."
+        }
+    } catch {
+        Warn "Не удалось установить модуль КОМПАС-3D: $($_.Exception.Message)"
+    }
+}
+
 # пересчитываем, что реально установлено (могло не установиться из-за ошибки)
 $eff.Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
 $eff.Browser = ($eff.Build -and (Test-Path "$Root\Tools\build-mcp\.browser-media"))
 $eff.Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
 $eff.Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
+$eff.Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
 
 # ---------------------------------------------------------------- 10. Автонастройка Open WebUI (docker-compose.yml)
 Step "Автонастройка Open WebUI (Open-WebUI\docker-compose.yml)"
@@ -877,8 +988,17 @@ Add-Env 'SEARXNG_QUERY_URL' 'http://searxng:8080/search'
 Add-Env 'WEB_SEARCH_RESULT_COUNT' '5'
 Add-Env 'WEB_SEARCH_CONCURRENT_REQUESTS' '5'
 
+$toolList = @()
 if ($eff.Build) {
-    $toolConn = '[{"type":"openapi","url":"http://host.docker.internal:8086","path":"openapi.json","auth_type":"none","key":"","config":{"enable":true,"access_grants":[{"principal_type":"user","principal_id":"*","permission":"read"}]},"info":{"id":"windows-build","name":"Windows Build"}}]'
+    $toolList += '{"type":"openapi","url":"http://host.docker.internal:8086","path":"openapi.json","auth_type":"none","key":"","config":{"enable":true,"access_grants":[{"principal_type":"user","principal_id":"*","permission":"read"}]},"info":{"id":"windows-build","name":"Windows Build"}}'
+}
+if ($eff.Kompas) {
+    # mcpo запущен с --api-key local, поэтому вызовы инструментов требуют ключ (Bearer local).
+    # Выключен по умолчанию (enable:false): 80+ схем инструментов не должны тратить контекст в обычных чатах.
+    $toolList += '{"type":"openapi","url":"http://host.docker.internal:8088","path":"openapi.json","auth_type":"bearer","key":"local","config":{"enable":false,"access_grants":[{"principal_type":"user","principal_id":"*","permission":"read"}]},"info":{"id":"kompas-3d","name":"KOMPAS-3D MCP"}}'
+}
+if ($toolList.Count -gt 0) {
+    $toolConn = '[' + ($toolList -join ',') + ']'
     # $$ - экранирование для docker compose (иначе он попытается подставить переменную)
     Add-Env 'TOOL_SERVER_CONNECTIONS' ((ConvertTo-YamlSingleQuoted $toolConn) -replace '\$', '$$$$')
 }
@@ -1069,6 +1189,7 @@ if ($eff.Build)   { Write-Host "  1. Build Tools (порт 8086)" }
 if ($eff.Browser) { Write-Host "  2. Браузер и медиа (Playwright, ffmpeg, yt-dlp, faster-whisper)" }
 if ($eff.Voice)   { Write-Host "  3. Локальный голос (порт 8087)" }
 if ($eff.Comfy)   { Write-Host "  4. ComfyUI + Flux.1 Schnell (порт 8188)" }
+if ($eff.Kompas)  { Write-Host "  5. КОМПАС-3D (kompas-mcp, экспериментально, порт 8088)" }
 Write-Host ""
 Write-Host "Автонастройка Open WebUI (через docker-compose.yml):" -ForegroundColor Cyan
 Write-Host "  [авто] Подключение к моделям: http://host.docker.internal:8085/v1, ключ local; Ollama выключена"
@@ -1076,6 +1197,7 @@ Write-Host "  [авто] Поиск в интернете через SearXNG"
 if ($eff.Build) { Write-Host "  [авто] Коннектор инструментов Windows Build: http://host.docker.internal:8086" }
 if ($eff.Voice) { Write-Host "  [авто] Голос: распознавание и озвучка через http://host.docker.internal:8087/v1 (голос dmitri)" }
 if ($eff.Comfy) { Write-Host "  [авто] Картинки: ComfyUI http://host.docker.internal:8188, Flux.1 Schnell, 1024x1024, 4 шага, workflow и ID узлов" }
+if ($eff.Kompas) { Write-Host "  [авто] КОМПАС-3D MCP: http://host.docker.internal:8088, ключ local (Bearer). Коннектор добавлен выключенным - включайте его только в CAD-чатах" }
 if ($owuiExisted) {
     Write-Host ""
     Warn "Open WebUI уже запускался на этом компьютере раньше, поэтому часть настроек могла сохраниться в его базе."
@@ -1094,5 +1216,6 @@ Write-Host "     powershell -ExecutionPolicy Bypass -File .\scripts\download-mod
 Write-Host "     (список моделей: .\scripts\download-model.ps1 -List)"
 Write-Host "  2. Запустите $Root\Start-AI.bat - откроется чат http://localhost:3000"
 if ($eff.Comfy) { Write-Host "  3. Для картинок запустите $Root\Tools\ComfyUI\Start-ComfyUI.bat" }
+if ($eff.Kompas) { Write-Host "  Для КОМПАС-3D запустите $Root\Tools\kompas-mcp\Start-Kompas-MCP.bat" }
 Write-Host "  Чтобы позже добавить модуль, запустите Install.bat ещё раз (или .\install.ps1 -WithComfyUI)"
 Write-Host "  Проекты, сайты, документы и .exe, созданные моделью, будут лежать в $Root\Projects"
