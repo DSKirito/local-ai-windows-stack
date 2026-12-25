@@ -12,6 +12,7 @@
     4. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
     5. КОМПАС-3D (kompas-mcp, порт 8088)   - экспериментально, выключен по умолчанию, нужен установленный КОМПАС-3D
     6. Гибрид: облако + локальная модель    - Pipe для Open WebUI (меньше 1 МБ), выключен по умолчанию
+    7. Soundpad (soundpad-tool, порт 8089)  - озвучка текста и звуки через Soundpad, выключен по умолчанию
 
   База сама включает зрение Basalt: модели .basalt (например, Qwen4-35B-A3B-NVFP4) запускаются
   с --vision dynamic, а в <Root>\Engines\Basalt\bin кладутся общие библиотеки FFmpeg 9.1.
@@ -66,6 +67,8 @@
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithKompas -NonInteractive
   # добавить гибридный Pipe (облако + локальная модель)
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithHybridPipe -NonInteractive
+  # добавить модуль Soundpad
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithSoundpad -NonInteractive
 #>
 [CmdletBinding()]
 param(
@@ -80,6 +83,7 @@ param(
     [switch]$WithComfyUI,
     [switch]$WithKompas,        # экспериментальный модуль КОМПАС-3D (kompas-mcp, порт 8088), выключен по умолчанию
     [switch]$WithHybridPipe,    # модуль 6: гибридный Pipe «облако + локальная модель» для Open WebUI, выключен по умолчанию
+    [switch]$WithSoundpad,      # модуль 7: Soundpad TTS & Control (soundpad-tool, порт 8089), выключен по умолчанию
     [switch]$NonInteractive,
     [switch]$SkipDownloads,
     [switch]$SkipModelDownload,
@@ -108,7 +112,7 @@ if (-not (Test-Path $FilesDir)) {
 }
 
 # ================================================================ Выбор модулей
-$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false; Hybrid = $false }
+$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false; Hybrid = $false; Soundpad = $false }
 
 function Read-YesNo([string]$Question, [bool]$Default) {
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
@@ -123,9 +127,9 @@ function Read-YesNo([string]$Question, [bool]$Default) {
 
 function Set-Preset([string]$p) {
     switch ($p) {
-        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false }
-        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false }
-        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false; $sel.Hybrid = $false }
+        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false }
+        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false }
+        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false }
     }
 }
 
@@ -158,11 +162,12 @@ function Show-ModuleMenu {
             $sel.Comfy   = Read-YesNo "Модуль 4 - ComfyUI + Flux.1 Schnell: генерация картинок из чата (~20-25 ГБ, рекомендуется 16 ГБ видеопамяти)?" $false
             $sel.Kompas  = Read-YesNo "Модуль 5 - КОМПАС-3D (kompas-mcp, ЭКСПЕРИМЕНТАЛЬНО): управление КОМПАС-3D из чата (порт 8088, нужен установленный КОМПАС-3D)?" $false
             $sel.Hybrid  = Read-YesNo "Модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI, меньше 1 МБ, нужен облачный API-ключ)?" $false
+            $sel.Soundpad = Read-YesNo "Модуль 7 - Soundpad: озвучка текста и проигрывание звуков через Soundpad (порт 8089, меньше 1 МБ, нужна полная версия Soundpad)?" $false
         }
     }
 }
 
-$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas -or $WithHybridPipe
+$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas -or $WithHybridPipe -or $WithSoundpad
 if ($Preset) {
     Set-Preset $Preset
     if ($anyFlag) {
@@ -197,6 +202,11 @@ if ($WithHybridPipe) { $sel.Hybrid = $true }
 if ($menuShown -and -not $script:manualModules -and -not $WithHybridPipe -and -not $NonInteractive) {
     $sel.Hybrid = Read-YesNo "Дополнительно: модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI, меньше 1 МБ, нужен облачный API-ключ)?" $false
 }
+# Soundpad, как КОМПАС-3D и гибридный Pipe, ставится только по явному выбору.
+if ($WithSoundpad) { $sel.Soundpad = $true }
+if ($menuShown -and -not $script:manualModules -and -not $WithSoundpad -and -not $NonInteractive) {
+    $sel.Soundpad = Read-YesNo "Дополнительно: модуль 7 - Soundpad: озвучка текста и проигрывание звуков через Soundpad (порт 8089, меньше 1 МБ, нужна полная версия Soundpad)?" $false
+}
 if ($sel.Browser) { $sel.Build = $true }   # браузер и медиа - это дополнительные инструменты build-mcp
 
 # Модули, установленные раньше, не отключаем при повторном запуске
@@ -207,6 +217,7 @@ $prev = [ordered]@{
     Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
     Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
     Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
+    Soundpad = (Test-Path "$Root\Tools\soundpad-tool\server.py")
 }
 $eff = [ordered]@{}
 foreach ($k in @($sel.Keys)) { $eff[$k] = [bool]($sel[$k] -or $prev[$k]) }
@@ -222,6 +233,7 @@ Write-Host ("  3. Локальный голос (порт 8087)    " + (YesNo $s
 Write-Host ("  4. ComfyUI + Flux.1 Schnell       " + (YesNo $sel.Comfy))
 Write-Host ("  5. КОМПАС-3D (экспериментально)   " + (YesNo $sel.Kompas))
 Write-Host ("  6. Гибрид: облако + локальная     " + (YesNo $sel.Hybrid))
+Write-Host ("  7. Soundpad (порт 8089)           " + (YesNo $sel.Soundpad))
 if ($WithVisionModel) { Info "-WithVisionModel больше не нужен: основная модель .basalt на Basalt уже понимает фото и видео (--vision dynamic). Отдельная vision-модель не скачивается." }
 $kept = @($sel.Keys | Where-Object { $prev[$_] -and -not $sel[$_] })
 if ($kept.Count -gt 0) { Info ("Ранее установленные модули сохраняются: " + ($kept -join ', ')) }
@@ -382,6 +394,7 @@ if ($eff.Voice)   { $dirs += "$Root\Tools\voice-server\voices" }
 if ($eff.Comfy)   { $dirs += "$Root\Tools\ComfyUI" }
 if ($eff.Kompas)  { $dirs += "$Root\Tools\kompas-mcp" }
 if ($eff.Hybrid)  { $dirs += "$Root\Tools\hybrid-pipe" }
+if ($eff.Soundpad) { $dirs += "$Root\Tools\soundpad-tool" }
 foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 Ok "Папки готовы"
 
@@ -993,6 +1006,50 @@ if ($sel.Hybrid -or $prev.Hybrid) {
     }
 }
 
+# ---------------------------------------------------------------- 9b. Модуль 7: Soundpad (soundpad-tool, порт 8089)
+if ($sel.Soundpad -or $prev.Soundpad) {
+    $sd = "$Root\Tools\soundpad-tool"
+    if ($sel.Soundpad) { Step "Модуль 7 - Soundpad (soundpad-tool, порт 8089)" }
+    else { Step "Модуль 7 - Soundpad (soundpad-tool): уже установлен, обновляю файлы" }
+    try {
+        New-Item -ItemType Directory -Force -Path $sd | Out-Null
+        foreach ($f in 'server.py', 'soundpad_client.py', 'requirements.txt', 'Start-Soundpad-Tool.bat', 'Stop-Soundpad-Tool.bat', 'register_soundpad_tool.py', 'Register-SoundpadTool.ps1') {
+            $src = Join-Path $FilesDir "Tools\soundpad-tool\$f"
+            if (-not (Test-Path -LiteralPath $src)) { throw "в репозитории нет files\Tools\soundpad-tool\$f" }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $sd $f) -Force
+        }
+        Ok "Скопировано в $sd"
+
+        # Python: если есть окружение модуля «Голос», используем его (там уже fastapi и uvicorn).
+        # Иначе создаём небольшое собственное окружение.
+        $voicePy = "$Root\Tools\voice-server\.venv\Scripts\python.exe"
+        $ownPy = "$sd\.venv\Scripts\python.exe"
+        if (Test-Path $ownPy) {
+            & $ownPy -c "import fastapi, uvicorn, httpx" 2>$null
+            if ($LASTEXITCODE -ne 0) { Install-PyPackages $ownPy @('-r', "$sd\requirements.txt") }
+            Ok "Python модуля Soundpad: $ownPy"
+        } elseif (Test-Path $voicePy) {
+            & $voicePy -c "import fastapi, uvicorn, httpx" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+                Info "Ставлю недостающие пакеты (fastapi, uvicorn, httpx) в окружение модуля «Голос»..."
+                Install-PyPackages $voicePy @('-r', "$sd\requirements.txt")
+            }
+            Ok "Python модуля Soundpad: окружение voice-server"
+        } else {
+            $spy = New-PyVenv $sd
+            Install-PyPackages $spy @('-r', "$sd\requirements.txt")
+            Ok "Создано окружение $sd\.venv"
+        }
+        if (-not (Test-Path "$Root\Tools\voice-server\voices")) {
+            Info "Русская озвучка текста берёт голоса Piper из модуля 3 «Голос» (-WithVoice). Без него список, проигрывание и остановка звуков Soundpad всё равно работают."
+        }
+        Info "Запуск вручную, когда нужен: $sd\Start-Soundpad-Tool.bat (остановка: Stop-Soundpad-Tool.bat)."
+        Info "Soundpad должен быть запущен, нужна полная версия с включённым Remote Control."
+    } catch {
+        Warn "Не удалось установить модуль Soundpad: $($_.Exception.Message)"
+    }
+}
+
 # пересчитываем, что реально установлено (могло не установиться из-за ошибки)
 $eff.Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
 $eff.Browser = ($eff.Build -and (Test-Path "$Root\Tools\build-mcp\.browser-media"))
@@ -1000,6 +1057,7 @@ $eff.Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
 $eff.Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
 $eff.Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
 $eff.Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
+$eff.Soundpad = (Test-Path "$Root\Tools\soundpad-tool\server.py")
 
 # ---------------------------------------------------------------- 10. Автонастройка Open WebUI (docker-compose.yml)
 Step "Автонастройка Open WebUI (Open-WebUI\docker-compose.yml)"
@@ -1139,6 +1197,13 @@ if ($eff.Hybrid -and (Test-Path "$Root\Tools\hybrid-pipe\Register-HybridPipe.ps1
     try { & "$Root\Tools\hybrid-pipe\Register-HybridPipe.ps1" -Root $Root } catch { Warn "Регистрация гибридного Pipe: $($_.Exception.Message)" }
 }
 
+# Soundpad: если модуль есть и Open WebUI уже работает, добавляем подключение "Soundpad" в его базу.
+# Если Open WebUI не запущен, это сделает Start-AI.bat.
+if ($eff.Soundpad -and (Test-Path "$Root\Tools\soundpad-tool\Register-SoundpadTool.ps1")) {
+    Step "Регистрирую инструмент Soundpad в Open WebUI"
+    try { & "$Root\Tools\soundpad-tool\Register-SoundpadTool.ps1" -Root $Root -RestartOpenWebUI } catch { Warn "Регистрация Soundpad: $($_.Exception.Message)" }
+}
+
 # ---------------------------------------------------------------- 11. Конфиг моделей
 Step "Обновляю список моделей (config.yaml)"
 try {
@@ -1233,6 +1298,7 @@ if ($eff.Voice)   { Write-Host "  3. Локальный голос (порт 808
 if ($eff.Comfy)   { Write-Host "  4. ComfyUI + Flux.1 Schnell (порт 8188)" }
 if ($eff.Kompas)  { Write-Host "  5. КОМПАС-3D (kompas-mcp, экспериментально, порт 8088)" }
 if ($eff.Hybrid)  { Write-Host "  6. Гибрид: облако + локальная модель (Pipe в Open WebUI)" }
+if ($eff.Soundpad) { Write-Host "  7. Soundpad (soundpad-tool, порт 8089)" }
 Write-Host ""
 Write-Host "Автонастройка Open WebUI (через docker-compose.yml):" -ForegroundColor Cyan
 Write-Host "  [авто] Подключение к моделям: http://host.docker.internal:8085/v1, ключ local; Ollama выключена"
@@ -1242,6 +1308,7 @@ if ($eff.Voice) { Write-Host "  [авто] Голос: распознавани�
 if ($eff.Comfy) { Write-Host "  [авто] Картинки: ComfyUI http://host.docker.internal:8188, Flux.1 Schnell, 1024x1024, 4 шага, workflow и ID узлов" }
 if ($eff.Kompas) { Write-Host "  [авто] КОМПАС-3D MCP: http://host.docker.internal:8088, ключ local (Bearer). Коннектор добавлен выключенным - включайте его только в CAD-чатах" }
 if ($eff.Hybrid) { Write-Host "  [авто] Гибридный Pipe добавляется в Функции Open WebUI при запуске Start-AI.bat. Облачный ключ: Панель администратора -> Функции -> Valves" }
+if ($eff.Soundpad) { Write-Host "  [авто] Инструмент Soundpad: http://host.docker.internal:8089, ключ local (Bearer). Подключение добавлено выключенным, включайте его в нужном чате" }
 if ($owuiExisted) {
     Write-Host ""
     Warn "Open WebUI уже запускался на этом компьютере раньше, поэтому часть настроек могла сохраниться в его базе."
@@ -1261,5 +1328,6 @@ Write-Host "     (список моделей: .\scripts\download-model.ps1 -Lis
 Write-Host "  2. Запустите $Root\Start-AI.bat - откроется чат http://localhost:3000"
 if ($eff.Comfy) { Write-Host "  3. Для картинок запустите $Root\Tools\ComfyUI\Start-ComfyUI.bat" }
 if ($eff.Kompas) { Write-Host "  Для КОМПАС-3D запустите $Root\Tools\kompas-mcp\Start-Kompas-MCP.bat" }
+if ($eff.Soundpad) { Write-Host "  Для Soundpad запустите $Root\Tools\soundpad-tool\Start-Soundpad-Tool.bat" }
 Write-Host "  Чтобы позже добавить модуль, запустите Install.bat ещё раз (или .\install.ps1 -WithComfyUI)"
 Write-Host "  Проекты, сайты, документы и .exe, созданные моделью, будут лежать в $Root\Projects"
