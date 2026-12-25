@@ -11,6 +11,7 @@
     3. Локальный голос (порт 8087)         - Piper (dmitri, irina) + faster-whisper
     4. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
     5. КОМПАС-3D (kompas-mcp, порт 8088)   - экспериментально, выключен по умолчанию, нужен установленный КОМПАС-3D
+    6. Гибрид: облако + локальная модель    - Pipe для Open WebUI (меньше 1 МБ), выключен по умолчанию
 
   База сама включает зрение Basalt: модели .basalt (например, Qwen4-35B-A3B-NVFP4) запускаются
   с --vision dynamic, а в <Root>\Engines\Basalt\bin кладутся общие библиотеки FFmpeg 9.1.
@@ -63,6 +64,8 @@
 .EXAMPLE
   # добавить экспериментальный модуль КОМПАС-3D (kompas-mcp)
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithKompas -NonInteractive
+  # добавить гибридный Pipe (облако + локальная модель)
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithHybridPipe -NonInteractive
 #>
 [CmdletBinding()]
 param(
@@ -76,6 +79,7 @@ param(
     [switch]$WithVisionModel,   # устарел: зрение уже встроено в Basalt (--vision dynamic); параметр ничего не делает
     [switch]$WithComfyUI,
     [switch]$WithKompas,        # экспериментальный модуль КОМПАС-3D (kompas-mcp, порт 8088), выключен по умолчанию
+    [switch]$WithHybridPipe,    # модуль 6: гибридный Pipe «облако + локальная модель» для Open WebUI, выключен по умолчанию
     [switch]$NonInteractive,
     [switch]$SkipDownloads,
     [switch]$SkipModelDownload,
@@ -104,7 +108,7 @@ if (-not (Test-Path $FilesDir)) {
 }
 
 # ================================================================ Выбор модулей
-$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false }
+$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false; Hybrid = $false }
 
 function Read-YesNo([string]$Question, [bool]$Default) {
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
@@ -119,9 +123,9 @@ function Read-YesNo([string]$Question, [bool]$Default) {
 
 function Set-Preset([string]$p) {
     switch ($p) {
-        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false }
-        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false }
-        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false }
+        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false }
+        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false }
+        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false; $sel.Hybrid = $false }
     }
 }
 
@@ -153,11 +157,12 @@ function Show-ModuleMenu {
             $sel.Voice   = Read-YesNo "Модуль 3 - Локальный голос: озвучка на русском (Piper: dmitri, irina) и распознавание речи (порт 8087, ~1 ГБ, работает на процессоре)?" $true
             $sel.Comfy   = Read-YesNo "Модуль 4 - ComfyUI + Flux.1 Schnell: генерация картинок из чата (~20-25 ГБ, рекомендуется 16 ГБ видеопамяти)?" $false
             $sel.Kompas  = Read-YesNo "Модуль 5 - КОМПАС-3D (kompas-mcp, ЭКСПЕРИМЕНТАЛЬНО): управление КОМПАС-3D из чата (порт 8088, нужен установленный КОМПАС-3D)?" $false
+            $sel.Hybrid  = Read-YesNo "Модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI, меньше 1 МБ, нужен облачный API-ключ)?" $false
         }
     }
 }
 
-$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas
+$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas -or $WithHybridPipe
 if ($Preset) {
     Set-Preset $Preset
     if ($anyFlag) {
@@ -187,6 +192,11 @@ if ($menuShown -and -not $script:manualModules -and -not $WithKompas -and -not $
     Write-Host ""
     $sel.Kompas = Read-YesNo "Дополнительно: модуль 5 - КОМПАС-3D (kompas-mcp, ЭКСПЕРИМЕНТАЛЬНО, порт 8088, нужен установленный КОМПАС-3D)?" $false
 }
+# Гибридный Pipe, как и КОМПАС-3D, ставится только по явному выбору.
+if ($WithHybridPipe) { $sel.Hybrid = $true }
+if ($menuShown -and -not $script:manualModules -and -not $WithHybridPipe -and -not $NonInteractive) {
+    $sel.Hybrid = Read-YesNo "Дополнительно: модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI, меньше 1 МБ, нужен облачный API-ключ)?" $false
+}
 if ($sel.Browser) { $sel.Build = $true }   # браузер и медиа - это дополнительные инструменты build-mcp
 
 # Модули, установленные раньше, не отключаем при повторном запуске
@@ -196,6 +206,7 @@ $prev = [ordered]@{
     Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
     Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
     Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
+    Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
 }
 $eff = [ordered]@{}
 foreach ($k in @($sel.Keys)) { $eff[$k] = [bool]($sel[$k] -or $prev[$k]) }
@@ -210,6 +221,7 @@ Write-Host ("  2. Браузер и медиа                " + (YesNo $sel.Br
 Write-Host ("  3. Локальный голос (порт 8087)    " + (YesNo $sel.Voice))
 Write-Host ("  4. ComfyUI + Flux.1 Schnell       " + (YesNo $sel.Comfy))
 Write-Host ("  5. КОМПАС-3D (экспериментально)   " + (YesNo $sel.Kompas))
+Write-Host ("  6. Гибрид: облако + локальная     " + (YesNo $sel.Hybrid))
 if ($WithVisionModel) { Info "-WithVisionModel больше не нужен: основная модель .basalt на Basalt уже понимает фото и видео (--vision dynamic). Отдельная vision-модель не скачивается." }
 $kept = @($sel.Keys | Where-Object { $prev[$_] -and -not $sel[$_] })
 if ($kept.Count -gt 0) { Info ("Ранее установленные модули сохраняются: " + ($kept -join ', ')) }
@@ -369,6 +381,7 @@ if ($eff.Browser) { $dirs += "$Root\Tools\media" }
 if ($eff.Voice)   { $dirs += "$Root\Tools\voice-server\voices" }
 if ($eff.Comfy)   { $dirs += "$Root\Tools\ComfyUI" }
 if ($eff.Kompas)  { $dirs += "$Root\Tools\kompas-mcp" }
+if ($eff.Hybrid)  { $dirs += "$Root\Tools\hybrid-pipe" }
 foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 Ok "Папки готовы"
 
@@ -959,12 +972,34 @@ if ($sel.Kompas -or $prev.Kompas) {
     }
 }
 
+
+# ---------------------------------------------------------------- 9a. Модуль 6: гибридный Pipe (облако + локальная модель)
+if ($sel.Hybrid -or $prev.Hybrid) {
+    $hd = "$Root\Tools\hybrid-pipe"
+    if ($sel.Hybrid) { Step "Модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI)" }
+    else { Step "Модуль 6 - Гибрид: облако + локальная модель: уже установлен, обновляю файлы" }
+    try {
+        New-Item -ItemType Directory -Force -Path $hd | Out-Null
+        foreach ($f in 'hybrid_cloud_local_pipe.py', 'register_hybrid_pipe.py', 'Register-HybridPipe.ps1') {
+            $src = Join-Path $FilesDir "Tools\hybrid-pipe\$f"
+            if (-not (Test-Path -LiteralPath $src)) { throw "в репозитории нет files\Tools\hybrid-pipe\$f" }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $hd $f) -Force
+        }
+        Ok "Скопировано в $hd"
+        Info "Pipe регистрируется в Open WebUI автоматически при запуске Start-AI.bat."
+        Info "Облачный ключ задаётся в Open WebUI: Панель администратора -> Функции -> Valves."
+    } catch {
+        Warn "Не удалось установить гибридный Pipe: $($_.Exception.Message)"
+    }
+}
+
 # пересчитываем, что реально установлено (могло не установиться из-за ошибки)
 $eff.Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
 $eff.Browser = ($eff.Build -and (Test-Path "$Root\Tools\build-mcp\.browser-media"))
 $eff.Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
 $eff.Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
 $eff.Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
+$eff.Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
 
 # ---------------------------------------------------------------- 10. Автонастройка Open WebUI (docker-compose.yml)
 Step "Автонастройка Open WebUI (Open-WebUI\docker-compose.yml)"
@@ -1097,6 +1132,13 @@ if ($dockerExe) {
     $ErrorActionPreference = $prevEap
 }
 
+
+# Гибридный Pipe: если файл модуля есть, записываем его в таблицу function базы Open WebUI.
+if ($eff.Hybrid -and (Test-Path "$Root\Tools\hybrid-pipe\Register-HybridPipe.ps1")) {
+    Step "Регистрирую гибридный Pipe в Open WebUI"
+    try { & "$Root\Tools\hybrid-pipe\Register-HybridPipe.ps1" -Root $Root } catch { Warn "Регистрация гибридного Pipe: $($_.Exception.Message)" }
+}
+
 # ---------------------------------------------------------------- 11. Конфиг моделей
 Step "Обновляю список моделей (config.yaml)"
 try {
@@ -1190,6 +1232,7 @@ if ($eff.Browser) { Write-Host "  2. Браузер и медиа (Playwright, f
 if ($eff.Voice)   { Write-Host "  3. Локальный голос (порт 8087)" }
 if ($eff.Comfy)   { Write-Host "  4. ComfyUI + Flux.1 Schnell (порт 8188)" }
 if ($eff.Kompas)  { Write-Host "  5. КОМПАС-3D (kompas-mcp, экспериментально, порт 8088)" }
+if ($eff.Hybrid)  { Write-Host "  6. Гибрид: облако + локальная модель (Pipe в Open WebUI)" }
 Write-Host ""
 Write-Host "Автонастройка Open WebUI (через docker-compose.yml):" -ForegroundColor Cyan
 Write-Host "  [авто] Подключение к моделям: http://host.docker.internal:8085/v1, ключ local; Ollama выключена"
@@ -1198,6 +1241,7 @@ if ($eff.Build) { Write-Host "  [авто] Коннектор инструмен
 if ($eff.Voice) { Write-Host "  [авто] Голос: распознавание и озвучка через http://host.docker.internal:8087/v1 (голос dmitri)" }
 if ($eff.Comfy) { Write-Host "  [авто] Картинки: ComfyUI http://host.docker.internal:8188, Flux.1 Schnell, 1024x1024, 4 шага, workflow и ID узлов" }
 if ($eff.Kompas) { Write-Host "  [авто] КОМПАС-3D MCP: http://host.docker.internal:8088, ключ local (Bearer). Коннектор добавлен выключенным - включайте его только в CAD-чатах" }
+if ($eff.Hybrid) { Write-Host "  [авто] Гибридный Pipe добавляется в Функции Open WebUI при запуске Start-AI.bat. Облачный ключ: Панель администратора -> Функции -> Valves" }
 if ($owuiExisted) {
     Write-Host ""
     Warn "Open WebUI уже запускался на этом компьютере раньше, поэтому часть настроек могла сохраниться в его базе."

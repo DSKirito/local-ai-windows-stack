@@ -95,6 +95,12 @@ for /l %%i in (1,1,60) do (
   timeout /t 2 /nobreak >nul
 )
 :owui_ready
+rem ---- Optional: hybrid Cloud + Local pipe (module 6) ----
+if not exist "%ROOT%\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py" goto hybrid_ready
+if not exist "%ROOT%\Tools\hybrid-pipe\Register-HybridPipe.ps1" goto hybrid_ready
+echo [*] Checking hybrid Cloud + Local pipe in Open WebUI...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\Tools\hybrid-pipe\Register-HybridPipe.ps1" -Root "%ROOT%"
+:hybrid_ready
 echo.
 echo [*] Open WebUI:  http://localhost:3000
 echo [*] llama-swap:  http://localhost:8085/ui/
