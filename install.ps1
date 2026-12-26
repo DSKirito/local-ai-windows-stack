@@ -12,7 +12,8 @@
     4. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
     5. КОМПАС-3D (kompas-mcp, порт 8088)   - экспериментально, выключен по умолчанию, нужен установленный КОМПАС-3D
     6. Гибрид: облако + локальная модель    - Pipe для Open WebUI (меньше 1 МБ), выключен по умолчанию
-    7. Soundpad (soundpad-tool, порт 8089)  - озвучка текста и звуки через Soundpad, выключен по умолчанию
+    7. Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089) - голосовой бот для Discord и игр, выключен по умолчанию
+    8. Голосовое управление ПК (pc-voice-control, порт 8090) - команды компьютеру голосом, выключен по умолчанию
 
   База сама включает зрение Basalt: модели .basalt (например, Qwen4-35B-A3B-NVFP4) запускаются
   с --vision dynamic, а в <Root>\Engines\Basalt\bin кладутся общие библиотеки FFmpeg 9.1.
@@ -67,8 +68,10 @@
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithKompas -NonInteractive
   # добавить гибридный Pipe (облако + локальная модель)
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithHybridPipe -NonInteractive
-  # добавить модуль Soundpad
-  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithSoundpad -NonInteractive
+  # добавить модуль «Голосовой бот (Discord / VB-Cable / Soundpad)» (старое имя флага -WithSoundpad тоже работает)
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithVoiceBot -NonInteractive
+  # добавить модуль «Голосовое управление ПК»
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithPCVoiceControl -NonInteractive
 #>
 [CmdletBinding()]
 param(
@@ -83,7 +86,9 @@ param(
     [switch]$WithComfyUI,
     [switch]$WithKompas,        # экспериментальный модуль КОМПАС-3D (kompas-mcp, порт 8088), выключен по умолчанию
     [switch]$WithHybridPipe,    # модуль 6: гибридный Pipe «облако + локальная модель» для Open WebUI, выключен по умолчанию
-    [switch]$WithSoundpad,      # модуль 7: Soundpad TTS & Control (soundpad-tool, порт 8089), выключен по умолчанию
+    [Alias('WithSoundpad')]
+    [switch]$WithVoiceBot,      # модуль 7: Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089), выключен по умолчанию. -WithSoundpad оставлен как псевдоним
+    [switch]$WithPCVoiceControl, # модуль 8: голосовое управление ПК (pc-voice-control, порт 8090), выключен по умолчанию
     [switch]$NonInteractive,
     [switch]$SkipDownloads,
     [switch]$SkipModelDownload,
@@ -112,7 +117,7 @@ if (-not (Test-Path $FilesDir)) {
 }
 
 # ================================================================ Выбор модулей
-$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false; Hybrid = $false; Soundpad = $false }
+$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false; Hybrid = $false; Soundpad = $false; PCVoice = $false }
 
 function Read-YesNo([string]$Question, [bool]$Default) {
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
@@ -127,9 +132,9 @@ function Read-YesNo([string]$Question, [bool]$Default) {
 
 function Set-Preset([string]$p) {
     switch ($p) {
-        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false }
-        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false }
-        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false }
+        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; PCVoice = $false }
+        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; PCVoice = $false }
+        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; PCVoice = $false }
     }
 }
 
@@ -162,12 +167,13 @@ function Show-ModuleMenu {
             $sel.Comfy   = Read-YesNo "Модуль 4 - ComfyUI + Flux.1 Schnell: генерация картинок из чата (~20-25 ГБ, рекомендуется 16 ГБ видеопамяти)?" $false
             $sel.Kompas  = Read-YesNo "Модуль 5 - КОМПАС-3D (kompas-mcp, ЭКСПЕРИМЕНТАЛЬНО): управление КОМПАС-3D из чата (порт 8088, нужен установленный КОМПАС-3D)?" $false
             $sel.Hybrid  = Read-YesNo "Модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI, меньше 1 МБ, нужен облачный API-ключ)?" $false
-            $sel.Soundpad = Read-YesNo "Модуль 7 - Soundpad: озвучка текста и проигрывание звуков через Soundpad (порт 8089, меньше 1 МБ, нужна полная версия Soundpad)?" $false
+            $sel.Soundpad = Read-YesNo "Модуль 7 - Голосовой бот (Discord / VB-Cable / Soundpad): голосовой собеседник для Discord и игр, отвечает голосом Silero (~1,5 ГБ с PyTorch и моделью Silero)?" $false
+            $sel.PCVoice = Read-YesNo "Модуль 8 - Голосовое управление ПК: открывать программы, менять громкость, смотреть экран по голосовой команде (порт 8090, ~1,5 ГБ, своё окружение Python)?" $false
         }
     }
 }
 
-$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas -or $WithHybridPipe -or $WithSoundpad
+$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas -or $WithHybridPipe -or $WithVoiceBot -or $WithPCVoiceControl
 if ($Preset) {
     Set-Preset $Preset
     if ($anyFlag) {
@@ -202,10 +208,16 @@ if ($WithHybridPipe) { $sel.Hybrid = $true }
 if ($menuShown -and -not $script:manualModules -and -not $WithHybridPipe -and -not $NonInteractive) {
     $sel.Hybrid = Read-YesNo "Дополнительно: модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI, меньше 1 МБ, нужен облачный API-ключ)?" $false
 }
-# Soundpad, как КОМПАС-3D и гибридный Pipe, ставится только по явному выбору.
-if ($WithSoundpad) { $sel.Soundpad = $true }
-if ($menuShown -and -not $script:manualModules -and -not $WithSoundpad -and -not $NonInteractive) {
-    $sel.Soundpad = Read-YesNo "Дополнительно: модуль 7 - Soundpad: озвучка текста и проигрывание звуков через Soundpad (порт 8089, меньше 1 МБ, нужна полная версия Soundpad)?" $false
+# Голосовой бот, как КОМПАС-3D и гибридный Pipe, ставится только по явному выбору.
+# -WithSoundpad - старое имя того же флага (псевдоним -WithVoiceBot).
+if ($WithVoiceBot) { $sel.Soundpad = $true }
+if ($menuShown -and -not $script:manualModules -and -not $WithVoiceBot -and -not $NonInteractive) {
+    $sel.Soundpad = Read-YesNo "Дополнительно: модуль 7 - Голосовой бот (Discord / VB-Cable / Soundpad): голосовой собеседник для Discord и игр, отвечает голосом Silero (~1,5 ГБ с PyTorch и моделью Silero)?" $false
+}
+# Голосовое управление ПК тоже ставится только по явному выбору.
+if ($WithPCVoiceControl) { $sel.PCVoice = $true }
+if ($menuShown -and -not $script:manualModules -and -not $WithPCVoiceControl -and -not $NonInteractive) {
+    $sel.PCVoice = Read-YesNo "Дополнительно: модуль 8 - Голосовое управление ПК: открывать программы, менять громкость, смотреть экран по голосовой команде (порт 8090, ~1,5 ГБ, своё окружение Python)?" $false
 }
 if ($sel.Browser) { $sel.Build = $true }   # браузер и медиа - это дополнительные инструменты build-mcp
 
@@ -218,6 +230,7 @@ $prev = [ordered]@{
     Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
     Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
     Soundpad = (Test-Path "$Root\Tools\soundpad-tool\server.py")
+    PCVoice  = (Test-Path "$Root\Tools\pc-voice-control\server.py")
 }
 $eff = [ordered]@{}
 foreach ($k in @($sel.Keys)) { $eff[$k] = [bool]($sel[$k] -or $prev[$k]) }
@@ -233,7 +246,8 @@ Write-Host ("  3. Локальный голос (порт 8087)    " + (YesNo $s
 Write-Host ("  4. ComfyUI + Flux.1 Schnell       " + (YesNo $sel.Comfy))
 Write-Host ("  5. КОМПАС-3D (экспериментально)   " + (YesNo $sel.Kompas))
 Write-Host ("  6. Гибрид: облако + локальная     " + (YesNo $sel.Hybrid))
-Write-Host ("  7. Soundpad (порт 8089)           " + (YesNo $sel.Soundpad))
+Write-Host ("  7. Голосовой бот (Discord / VB-Cable / Soundpad) (порт 8089) " + (YesNo $sel.Soundpad))
+Write-Host ("  8. Голосовое управление ПК (порт 8090) " + (YesNo $sel.PCVoice))
 if ($WithVisionModel) { Info "-WithVisionModel больше не нужен: основная модель .basalt на Basalt уже понимает фото и видео (--vision dynamic). Отдельная vision-модель не скачивается." }
 $kept = @($sel.Keys | Where-Object { $prev[$_] -and -not $sel[$_] })
 if ($kept.Count -gt 0) { Info ("Ранее установленные модули сохраняются: " + ($kept -join ', ')) }
@@ -395,6 +409,7 @@ if ($eff.Comfy)   { $dirs += "$Root\Tools\ComfyUI" }
 if ($eff.Kompas)  { $dirs += "$Root\Tools\kompas-mcp" }
 if ($eff.Hybrid)  { $dirs += "$Root\Tools\hybrid-pipe" }
 if ($eff.Soundpad) { $dirs += "$Root\Tools\soundpad-tool" }
+if ($eff.PCVoice) { $dirs += "$Root\Tools\pc-voice-control" }
 foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 Ok "Папки готовы"
 
@@ -1006,47 +1021,127 @@ if ($sel.Hybrid -or $prev.Hybrid) {
     }
 }
 
-# ---------------------------------------------------------------- 9b. Модуль 7: Soundpad (soundpad-tool, порт 8089)
+# ---------------------------------------------------------------- общие функции голосовых модулей (7 и 8)
+# PyTorch для процессора: Silero работает на CPU, версия с CUDA не нужна и весит в несколько раз больше.
+function Install-CpuTorch([string]$VenvPy) {
+    & $VenvPy -c "import torch" 2>$null
+    if ($LASTEXITCODE -eq 0) { Ok "PyTorch уже установлен"; return }
+    Info "Ставлю PyTorch для процессора (нужен для голоса Silero, около 200 МБ)..."
+    $uv = $null
+    try { $uv = Get-Uv } catch { }
+    if ($uv) {
+        $code = Invoke-Native $uv @('pip', 'install', '--python', $VenvPy, 'torch', '--index-url', 'https://download.pytorch.org/whl/cpu')
+        if ($code -eq 0) { Ok "PyTorch установлен"; return }
+        Warn "uv pip не справился, пробую pip..."
+    }
+    & $VenvPy -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+    if ($LASTEXITCODE -ne 0) { throw "не удалось установить PyTorch" }
+    Ok "PyTorch установлен"
+}
+
+# Русский нейроголос Silero v5 (~139 МБ) в <папка модуля>\models\v5_ru.pt
+function Get-SileroModel([string]$Dir) {
+    $models = Join-Path $Dir 'models'
+    New-Item -ItemType Directory -Force -Path $models | Out-Null
+    $dst = Join-Path $models 'v5_ru.pt'
+    if ((Test-Path -LiteralPath $dst) -and ((Get-Item -LiteralPath $dst).Length -gt 100MB)) {
+        Ok "Голос Silero v5_ru.pt уже скачан"
+        return
+    }
+    $url = 'https://models.silero.ai/models/tts/ru/v5_ru.pt'
+    $tmp = "$dst.part"
+    Info "Скачиваю голос Silero v5_ru.pt (~139 МБ)..."
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    for ($try = 1; $try -le 3; $try++) {
+        try {
+            if ($curl) {
+                & $curl.Source -L --fail --retry 3 -sS -o $tmp $url
+                if ($LASTEXITCODE -ne 0) { throw "curl завершился с кодом $LASTEXITCODE" }
+            } else {
+                $prevProgress = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+                try { Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing } finally { $ProgressPreference = $prevProgress }
+            }
+            if (-not (Test-Path -LiteralPath $tmp) -or (Get-Item -LiteralPath $tmp).Length -lt 100MB) { throw "файл скачался не полностью" }
+            Move-Item -LiteralPath $tmp -Destination $dst -Force
+            Ok "Голос Silero v5_ru.pt скачан в $models"
+            return
+        } catch {
+            Warn "Попытка $try из 3: не удалось скачать Silero: $($_.Exception.Message)"
+            Start-Sleep -Seconds 3
+        }
+    }
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    Warn "Голос Silero не скачан. Скачайте $url и положите файл в $models под именем v5_ru.pt"
+}
+
+# ---------------------------------------------------------------- 9b. Модуль 7: Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089)
 if ($sel.Soundpad -or $prev.Soundpad) {
     $sd = "$Root\Tools\soundpad-tool"
-    if ($sel.Soundpad) { Step "Модуль 7 - Soundpad (soundpad-tool, порт 8089)" }
-    else { Step "Модуль 7 - Soundpad (soundpad-tool): уже установлен, обновляю файлы" }
+    if ($sel.Soundpad) { Step "Модуль 7 - Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089)" }
+    else { Step "Модуль 7 - Голосовой бот (Discord / VB-Cable / Soundpad): уже установлен, обновляю файлы" }
     try {
         New-Item -ItemType Directory -Force -Path $sd | Out-Null
-        foreach ($f in 'server.py', 'soundpad_client.py', 'requirements.txt', 'Start-Soundpad-Tool.bat', 'Stop-Soundpad-Tool.bat', 'register_soundpad_tool.py', 'Register-SoundpadTool.ps1') {
+        $sdFiles = 'server.py', 'soundpad_client.py', 'audio_mixer.py', 'ears.py', 'pa_lock.py', 'chat_ui.html',
+                   'soundpad_openwebui_pipe.py', 'register_soundpad_pipe.py', 'register_soundpad_tool.py',
+                   'requirements.txt', 'Start-Soundpad-Tool.bat', 'Start-Voice-Bot.bat', 'Stop-Soundpad-Tool.bat', 'Register-SoundpadTool.ps1'
+        foreach ($f in $sdFiles) {
             $src = Join-Path $FilesDir "Tools\soundpad-tool\$f"
             if (-not (Test-Path -LiteralPath $src)) { throw "в репозитории нет files\Tools\soundpad-tool\$f" }
             Copy-Item -LiteralPath $src -Destination (Join-Path $sd $f) -Force
         }
         Ok "Скопировано в $sd"
 
-        # Python: если есть окружение модуля «Голос», используем его (там уже fastapi и uvicorn).
-        # Иначе создаём небольшое собственное окружение.
-        $voicePy = "$Root\Tools\voice-server\.venv\Scripts\python.exe"
-        $ownPy = "$sd\.venv\Scripts\python.exe"
-        if (Test-Path $ownPy) {
-            & $ownPy -c "import fastapi, uvicorn, httpx" 2>$null
-            if ($LASTEXITCODE -ne 0) { Install-PyPackages $ownPy @('-r', "$sd\requirements.txt") }
-            Ok "Python модуля Soundpad: $ownPy"
-        } elseif (Test-Path $voicePy) {
-            & $voicePy -c "import fastapi, uvicorn, httpx" 2>$null
-            if ($LASTEXITCODE -ne 0) {
-                Info "Ставлю недостающие пакеты (fastapi, uvicorn, httpx) в окружение модуля «Голос»..."
-                Install-PyPackages $voicePy @('-r', "$sd\requirements.txt")
-            }
-            Ok "Python модуля Soundpad: окружение voice-server"
-        } else {
-            $spy = New-PyVenv $sd
-            Install-PyPackages $spy @('-r', "$sd\requirements.txt")
-            Ok "Создано окружение $sd\.venv"
+        # Своё окружение Python 3.11: боту нужны PyTorch, faster-whisper и PyAudioWPatch, в окружении модуля «Голос» их нет.
+        $ownPy = New-PyVenv $sd
+        & $ownPy -c "import fastapi, uvicorn, httpx, pydantic, numpy, scipy, pyaudiowpatch, faster_whisper, edge_tts, num2words" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Info "Ставлю пакеты Python для голосового бота..."
+            Install-PyPackages $ownPy @('-r', "$sd\requirements.txt")
         }
-        if (-not (Test-Path "$Root\Tools\voice-server\voices")) {
-            Info "Русская озвучка текста берёт голоса Piper из модуля 3 «Голос» (-WithVoice). Без него список, проигрывание и остановка звуков Soundpad всё равно работают."
-        }
-        Info "Запуск вручную, когда нужен: $sd\Start-Soundpad-Tool.bat (остановка: Stop-Soundpad-Tool.bat)."
-        Info "Soundpad должен быть запущен, нужна полная версия с включённым Remote Control."
+        Install-CpuTorch $ownPy
+        Ok "Python голосового бота: $ownPy"
+        Get-SileroModel $sd
+
+        Info "Запуск сервера: $sd\Start-Soundpad-Tool.bat, голосовой режим: $sd\Start-Voice-Bot.bat (остановка: Stop-Soundpad-Tool.bat)."
+        Info "Панель бота: http://127.0.0.1:8089/ . Для Discord через VB-Cable нужен установленный VB-Audio Virtual Cable."
+        Info "Soundpad не обязателен: он нужен только для режима вывода через Soundpad (полная версия с включённым Remote Control)."
     } catch {
-        Warn "Не удалось установить модуль Soundpad: $($_.Exception.Message)"
+        Warn "Не удалось установить голосовой бот: $($_.Exception.Message)"
+    }
+}
+
+# ---------------------------------------------------------------- 9c. Модуль 8: Голосовое управление ПК (pc-voice-control, порт 8090)
+if ($sel.PCVoice -or $prev.PCVoice) {
+    $pv = "$Root\Tools\pc-voice-control"
+    if ($sel.PCVoice) { Step "Модуль 8 - Голосовое управление ПК (pc-voice-control, порт 8090)" }
+    else { Step "Модуль 8 - Голосовое управление ПК (pc-voice-control): уже установлен, обновляю файлы" }
+    try {
+        New-Item -ItemType Directory -Force -Path $pv | Out-Null
+        $pvFiles = 'agent.py', 'audio_lock.py', 'config.py', 'listener.py', 'server.py', 'tools.py', 'tts.py', 'ui.html',
+                   'requirements.txt', 'Start-PC-Voice-Control.bat', 'Stop-PC-Voice-Control.bat'
+        foreach ($f in $pvFiles) {
+            $src = Join-Path $FilesDir "Tools\pc-voice-control\$f"
+            if (-not (Test-Path -LiteralPath $src)) { throw "в репозитории нет files\Tools\pc-voice-control\$f" }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $pv $f) -Force
+        }
+        Ok "Скопировано в $pv"
+
+        # Отдельное окружение Python 3.11, не зависит от голосового бота и модуля «Голос».
+        # config.json не трогаем: там имя ассистента и настройки пользователя.
+        $pvPy = New-PyVenv $pv
+        & $pvPy -c "import fastapi, uvicorn, httpx, pydantic, numpy, sounddevice, faster_whisper, PIL, mss, psutil, pycaw, comtypes, send2trash" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Info "Ставлю пакеты Python для голосового управления ПК..."
+            Install-PyPackages $pvPy @('-r', "$pv\requirements.txt")
+        }
+        Install-CpuTorch $pvPy
+        Ok "Python модуля: $pvPy"
+        Get-SileroModel $pv
+
+        Info "Запуск: $pv\Start-PC-Voice-Control.bat (откроется панель http://127.0.0.1:8090/), остановка: Stop-PC-Voice-Control.bat."
+        Info "Имя по умолчанию «Джарвис»: скажите «Джарвис, ...» или нажмите Ctrl+Alt+Space. Имя меняется в панели или голосом."
+    } catch {
+        Warn "Не удалось установить голосовое управление ПК: $($_.Exception.Message)"
     }
 }
 
@@ -1058,6 +1153,7 @@ $eff.Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and 
 $eff.Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
 $eff.Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
 $eff.Soundpad = (Test-Path "$Root\Tools\soundpad-tool\server.py")
+$eff.PCVoice = ((Test-Path "$Root\Tools\pc-voice-control\server.py") -and (Test-Path "$Root\Tools\pc-voice-control\.venv\Scripts\python.exe"))
 
 # ---------------------------------------------------------------- 10. Автонастройка Open WebUI (docker-compose.yml)
 Step "Автонастройка Open WebUI (Open-WebUI\docker-compose.yml)"
@@ -1200,7 +1296,7 @@ if ($eff.Hybrid -and (Test-Path "$Root\Tools\hybrid-pipe\Register-HybridPipe.ps1
 # Soundpad: если модуль есть и Open WebUI уже работает, добавляем подключение "Soundpad" в его базу.
 # Если Open WebUI не запущен, это сделает Start-AI.bat.
 if ($eff.Soundpad -and (Test-Path "$Root\Tools\soundpad-tool\Register-SoundpadTool.ps1")) {
-    Step "Регистрирую инструмент Soundpad в Open WebUI"
+    Step "Регистрирую «Голосовой бот (Discord / VB-Cable / Soundpad)» в Open WebUI"
     try { & "$Root\Tools\soundpad-tool\Register-SoundpadTool.ps1" -Root $Root -RestartOpenWebUI } catch { Warn "Регистрация Soundpad: $($_.Exception.Message)" }
 }
 
@@ -1298,7 +1394,8 @@ if ($eff.Voice)   { Write-Host "  3. Локальный голос (порт 808
 if ($eff.Comfy)   { Write-Host "  4. ComfyUI + Flux.1 Schnell (порт 8188)" }
 if ($eff.Kompas)  { Write-Host "  5. КОМПАС-3D (kompas-mcp, экспериментально, порт 8088)" }
 if ($eff.Hybrid)  { Write-Host "  6. Гибрид: облако + локальная модель (Pipe в Open WebUI)" }
-if ($eff.Soundpad) { Write-Host "  7. Soundpad (soundpad-tool, порт 8089)" }
+if ($eff.Soundpad) { Write-Host "  7. Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089)" }
+if ($eff.PCVoice) { Write-Host "  8. Голосовое управление ПК (pc-voice-control, порт 8090)" }
 Write-Host ""
 Write-Host "Автонастройка Open WebUI (через docker-compose.yml):" -ForegroundColor Cyan
 Write-Host "  [авто] Подключение к моделям: http://host.docker.internal:8085/v1, ключ local; Ollama выключена"
@@ -1308,7 +1405,7 @@ if ($eff.Voice) { Write-Host "  [авто] Голос: распознавани�
 if ($eff.Comfy) { Write-Host "  [авто] Картинки: ComfyUI http://host.docker.internal:8188, Flux.1 Schnell, 1024x1024, 4 шага, workflow и ID узлов" }
 if ($eff.Kompas) { Write-Host "  [авто] КОМПАС-3D MCP: http://host.docker.internal:8088, ключ local (Bearer). Коннектор добавлен выключенным - включайте его только в CAD-чатах" }
 if ($eff.Hybrid) { Write-Host "  [авто] Гибридный Pipe добавляется в Функции Open WebUI при запуске Start-AI.bat. Облачный ключ: Панель администратора -> Функции -> Valves" }
-if ($eff.Soundpad) { Write-Host "  [авто] Инструмент Soundpad: http://host.docker.internal:8089, ключ local (Bearer). Подключение добавлено выключенным, включайте его в нужном чате" }
+if ($eff.Soundpad) { Write-Host "  [авто] Голосовой бот (Discord / VB-Cable / Soundpad): инструмент http://host.docker.internal:8089 (ключ local, подключение выключено, включайте в нужном чате) и Pipe soundpad_voice_bot в списке моделей" }
 if ($owuiExisted) {
     Write-Host ""
     Warn "Open WebUI уже запускался на этом компьютере раньше, поэтому часть настроек могла сохраниться в его базе."
@@ -1328,6 +1425,7 @@ Write-Host "     (список моделей: .\scripts\download-model.ps1 -Lis
 Write-Host "  2. Запустите $Root\Start-AI.bat - откроется чат http://localhost:3000"
 if ($eff.Comfy) { Write-Host "  3. Для картинок запустите $Root\Tools\ComfyUI\Start-ComfyUI.bat" }
 if ($eff.Kompas) { Write-Host "  Для КОМПАС-3D запустите $Root\Tools\kompas-mcp\Start-Kompas-MCP.bat" }
-if ($eff.Soundpad) { Write-Host "  Для Soundpad запустите $Root\Tools\soundpad-tool\Start-Soundpad-Tool.bat" }
+if ($eff.Soundpad) { Write-Host "  Голосовой бот (Discord / VB-Cable / Soundpad): запустите $Root\Tools\soundpad-tool\Start-Voice-Bot.bat" }
+if ($eff.PCVoice) { Write-Host "  Голосовое управление ПК: запустите $Root\Tools\pc-voice-control\Start-PC-Voice-Control.bat" }
 Write-Host "  Чтобы позже добавить модуль, запустите Install.bat ещё раз (или .\install.ps1 -WithComfyUI)"
 Write-Host "  Проекты, сайты, документы и .exe, созданные моделью, будут лежать в $Root\Projects"

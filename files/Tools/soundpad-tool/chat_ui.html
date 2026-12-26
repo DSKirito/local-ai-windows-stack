@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Голосовой чат</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", sans-serif; background: #10141c; color: #e8edf5; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 12px 16px; background: #171d29; border-bottom: 1px solid #2a3344; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  h1 { font-size: 16px; margin: 0 8px 0 0; font-weight: 600; }
+  .pill { border-radius: 999px; padding: 4px 10px; font-size: 13px; background: #2a3344; }
+  .pill.on { background: #1d4d38; color: #b8f5d2; }
+  .pill.off { background: #4a2a2a; color: #ffc9c9; }
+  .chip { font-size: 12px; background: #222a38; border-radius: 8px; padding: 4px 8px; color: #c5d0e0; }
+  button, select { background: #243044; color: #e8edf5; border: 1px solid #3a465c; border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  button:hover { background: #2e3c54; }
+  button.primary { background: #2b5cff; border-color: #2b5cff; }
+  button.amber { background: #8a5a12; border-color: #b7791f; }
+  label.chk { font-size: 13px; display: flex; gap: 6px; align-items: center; background: #222a38; border-radius: 8px; padding: 5px 8px; cursor: pointer; }
+  details.panel { background: #141a25; border-bottom: 1px solid #2a3344; padding: 6px 16px; }
+  details.panel summary { cursor: pointer; font-size: 13px; color: #c5d0e0; padding: 4px 0; }
+  .panel-body { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 10px; }
+  textarea, input[type=text], input[type=password] { background: #10141c; color: #e8edf5; border: 1px solid #3a465c; border-radius: 10px; padding: 8px 10px; font-size: 14px; font-family: inherit; }
+  textarea { resize: vertical; min-height: 60px; }
+  .grid { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; align-items: center; }
+  .grid label { font-size: 13px; color: #aeb9cb; }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .presets button { font-size: 12px; padding: 4px 8px; }
+  .note { font-size: 12px; color: #8b97ab; }
+  .ok { color: #b8f5d2; } .err { color: #ffc9c9; }
+  #chat { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; }
+  .row.me { justify-content: flex-end; }
+  .row.bot { justify-content: flex-start; }
+  .row.them { justify-content: flex-start; }
+  .row.hint { justify-content: center; }
+  .bubble { max-width: 72%; padding: 8px 12px; border-radius: 14px; line-height: 1.35; white-space: pre-wrap; }
+  .me .bubble { background: #2b5cff; border-bottom-right-radius: 4px; }
+  .them .bubble { background: #243044; border-bottom-left-radius: 4px; }
+  .bot .bubble { background: #1d4d38; border-bottom-left-radius: 4px; }
+  .hint .bubble { background: #4a3410; border: 1px dashed #d69e2e; color: #fbe3b0; max-width: 80%; }
+  .meta { font-size: 11px; opacity: 0.75; margin-bottom: 2px; }
+  footer { padding: 10px 16px 14px; background: #171d29; border-top: 1px solid #2a3344; display: flex; gap: 8px; align-items: flex-end; }
+  #text { flex: 1; min-height: 42px; max-height: 140px; }
+  .empty { color: #8b97ab; margin: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Голосовой чат</h1>
+  <span id="pill" class="pill off">Остановлено</span>
+  <span class="chip" id="stt">STT —</span>
+  <span class="chip" id="llm">LLM —</span>
+  <span class="chip" id="tts">TTS —</span>
+  <span class="chip" id="total">Итого —</span>
+  <span class="chip" id="modelChip">Модель —</span>
+  <button id="toggle" class="primary">Старт</button>
+  <select id="mode" title="Режим">
+    <option value="always">Авто (без кнопок)</option>
+    <option value="trigger">По слову «бот»</option>
+    <option value="listen">Только слушать</option>
+  </select>
+  <select id="voice" title="Голос">
+    <option>eugene</option>
+    <option>aidar</option>
+    <option>xenia</option>
+    <option>baya</option>
+    <option>kseniya</option>
+  </select>
+  <label class="chk" title="Думать перед ответом: умнее"><input type="checkbox" id="think"> Умный режим (думать)</label>
+  <label class="chk" title="Можно перебить бота голосом, пока он говорит"><input type="checkbox" id="barge"> Перебивание</label>
+  <select id="outmode" title="Куда выводить голос бота">
+    <option value="vbcable">Через VB-Cable (Discord + перебивание, без Soundpad)</option>
+    <option value="direct">Напрямую в наушники</option>
+    <option value="soundpad">Через Soundpad (Discord/игра)</option>
+  </select>
+  <button id="reply">Ответить сейчас</button>
+  <button id="stopSound">Стоп звук</button>
+  <button id="clear">Очистить чат</button>
+</header>
+<details class="panel" id="ctxPanel" open>
+  <summary>Контекст и роль бота <span class="note" id="ctxState"></span></summary>
+  <div class="panel-body">
+    <textarea id="ctx" placeholder="Например: мы играем в CS2, шути жёстко, поддерживай меня в споре, говори коротко и с сарказмом"></textarea>
+    <div class="btns">
+      <button id="saveCtx" class="primary">Сохранить</button>
+      <button id="clearHints">Сбросить подсказки</button>
+      <span class="note" id="hintsCount"></span>
+      <span class="note" id="ctxMsg"></span>
+    </div>
+  </div>
+</details>
+<details class="panel" id="apiPanel">
+  <summary>Модель и API-ключ <span class="note" id="apiState"></span></summary>
+  <div class="panel-body">
+    <div class="btns presets">
+      <button data-url="http://127.0.0.1:8085/v1" data-model="Qwen4-35B-A3B-Uncensored-NVFP4">Локальная Qwen4</button>
+      <button data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+      <button data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+      <button data-url="https://api.x.ai/v1" data-model="grok-3-mini">xAI (Grok)</button>
+      <button data-url="https://generativelanguage.googleapis.com/v1beta/openai" data-model="gemini-2.5-flash">Gemini</button>
+      <button data-url="https://openrouter.ai/api/v1" data-model="openai/gpt-4o-mini">OpenRouter</button>
+    </div>
+    <div class="grid">
+      <label for="apiUrl">Base URL</label><input type="text" id="apiUrl" autocomplete="off">
+      <label for="apiModel">Model ID</label><input type="text" id="apiModel" autocomplete="off">
+      <label for="apiKey">API Key</label><input type="password" id="apiKey" autocomplete="new-password" placeholder="Для локальной модели не нужен">
+    </div>
+    <div class="btns">
+      <button id="saveApi" class="primary">Сохранить API</button>
+      <button id="testApi">Проверить</button>
+      <button id="clearApi">Очистить ключ</button>
+      <span class="note" id="apiMsg"></span>
+    </div>
+    <div class="note">Облачные API идут через системный прокси Windows, локальная модель — напрямую.</div>
+  </div>
+</details>
+<main id="chat"><div class="empty">Пока пусто. Скажите что-нибудь или напишите сообщение.</div></main>
+<footer>
+  <textarea id="text" placeholder="Идея или контекст для бота (Enter — подкинуть идею, Shift+Enter — новая строка)..." autocomplete="off"></textarea>
+  <button id="hint" class="amber" title="Добавить идею/контекст без озвучки — бот учтёт её в следующем ответе">Подкинуть идею</button>
+  <button id="send" class="primary" title="Бот сразу ответит и скажет это в Soundpad">Сказать сразу</button>
+</footer>
+<script>
+const chat = document.getElementById("chat");
+let lastSig = "";
+let stick = true;
+let ctxDirty = false, ctxLoaded = false;
+let apiDirty = false, apiLoaded = false;
+let modeDirty = false;
+chat.addEventListener("scroll", () => {
+  stick = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
+});
+
+function ms(v) { return (v === null || v === undefined) ? "—" : Math.round(v) + " ms"; }
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+function post(path, body) {
+  return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+}
+
+function render(items) {
+  const sig = items.map(i => i.ts + "|" + i.text).join("\n");
+  if (sig === lastSig) return;
+  lastSig = sig;
+  if (!items.length) {
+    chat.innerHTML = '<div class="empty">Пока пусто. Скажите что-нибудь или напишите сообщение.</div>';
+    return;
+  }
+  chat.innerHTML = "";
+  for (const it of items) {
+    const row = document.createElement("div");
+    const isHint = it.source === "hint" || it.label === "Подсказка боту";
+    const kind = isHint ? "hint" : (it.label === "Я" ? "me" : (it.label === "Бот" ? "bot" : "them"));
+    row.className = "row " + kind;
+    const b = document.createElement("div");
+    b.className = "bubble";
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = (isHint ? "Подсказка боту (не озвучивается)" : "[" + it.label + "]") + " " + (it.time_str || "");
+    const body = document.createElement("div");
+    body.textContent = it.text || "";
+    b.appendChild(meta);
+    b.appendChild(body);
+    row.appendChild(b);
+    chat.appendChild(row);
+  }
+  if (stick) chat.scrollTop = chat.scrollHeight;
+}
+
+async function refresh() {
+  try {
+    const [ctx, st] = await Promise.all([
+      api("/ears/context?seconds=3600&limit=150"),
+      api("/ears/status"),
+    ]);
+    render(ctx.items || []);
+    const pill = document.getElementById("pill");
+    const on = !!st.listening;
+    pill.textContent = on ? (st.auto_reply ? "Слушает и отвечает" : "Слушает") : "Остановлено";
+    pill.className = "pill " + (on ? "on" : "off");
+    document.getElementById("toggle").textContent = on ? "Стоп" : "Старт";
+    const t = st.last_timings || {};
+    document.getElementById("stt").textContent = "STT " + ms(t.stt_ms);
+    document.getElementById("llm").textContent = "LLM " + ms(t.llm_ms);
+    document.getElementById("tts").textContent = "TTS " + ms(t.tts_ms) + (t.first_audio_ms != null ? " · первый звук " + ms(t.first_audio_ms) : "");
+    document.getElementById("total").textContent = "Итого " + ms(t.total_ms);
+    document.getElementById("modelChip").textContent = "Модель " + (st.llm_model || "—") + (st.think_mode ? " · думает" : "");
+    if (st.voice) {
+      const v = document.getElementById("voice");
+      if ([...v.options].some(o => o.value === st.voice) && document.activeElement !== v) v.value = st.voice;
+    }
+    const modeSel = document.getElementById("mode");
+    if (st.reply_mode && document.activeElement !== modeSel && !modeDirty) {
+      const mv = st.reply_mode === "manual" ? "listen" : st.reply_mode;
+      if ([...modeSel.options].some(o => o.value === mv)) modeSel.value = mv;
+    }
+    const think = document.getElementById("think");
+    if (document.activeElement !== think) think.checked = !!st.think_mode;
+    const barge = document.getElementById("barge");
+    if (document.activeElement !== barge) barge.checked = !!st.barge_in;
+    const om = document.getElementById("outmode");
+    if (st.output_mode && document.activeElement !== om) om.value = st.output_mode;
+
+    // Context box: never overwrite while the user is typing.
+    const ctxBox = document.getElementById("ctx");
+    if (!ctxDirty && document.activeElement !== ctxBox) {
+      if (ctxBox.value !== (st.custom_context || "")) ctxBox.value = st.custom_context || "";
+      ctxLoaded = true;
+    }
+    document.getElementById("hintsCount").textContent = "Активных подсказок: " + (st.active_hints || 0);
+
+    // API fields: never overwrite typed text.
+    const urlI = document.getElementById("apiUrl"), modelI = document.getElementById("apiModel"), keyI = document.getElementById("apiKey");
+    if (!apiDirty) {
+      if (document.activeElement !== urlI) urlI.value = st.llm_url || "";
+      if (document.activeElement !== modelI) modelI.value = st.llm_model || "";
+      apiLoaded = true;
+    }
+    keyI.placeholder = st.has_api_key ? ("Сохранён ключ " + st.api_key_masked + " (оставьте пустым, чтобы не менять)") : "Для локальной модели не нужен";
+    document.getElementById("apiState").textContent = "— " + (st.llm_model || "") + (st.has_api_key ? ", ключ " + st.api_key_masked : ", без ключа");
+  } catch (e) {
+    document.getElementById("pill").textContent = "Нет связи";
+  }
+}
+
+function startBody() {
+  const mode = document.getElementById("mode").value;
+  const voice = document.getElementById("voice").value;
+  if (mode === "listen") return { source: "both", auto_reply: false, reply_mode: "always", voice };
+  return { source: "both", auto_reply: true, reply_mode: mode, voice };
+}
+
+document.getElementById("toggle").onclick = async () => {
+  const st = await api("/ears/status");
+  if (st.listening) await api("/ears/stop", { method: "POST" });
+  else await post("/ears/start", startBody());
+  modeDirty = false;
+  refresh();
+};
+document.getElementById("mode").onchange = async () => {
+  modeDirty = true;
+  const st = await api("/ears/status");
+  const mode = document.getElementById("mode").value;
+  await post("/ears/config", { reply_mode: mode === "listen" ? "manual" : mode });
+  if (st.listening) await post("/ears/start", startBody());
+  modeDirty = false;
+  refresh();
+};
+document.getElementById("voice").onchange = async () => {
+  await post("/ears/config", { voice: document.getElementById("voice").value });
+  const st = await api("/ears/status");
+  if (st.listening) await post("/ears/start", startBody());
+  refresh();
+};
+document.getElementById("think").onchange = async (e) => {
+  await post("/ears/config", { think_mode: e.target.checked });
+  refresh();
+};
+document.getElementById("barge").onchange = async (e) => {
+  await post("/ears/config", { barge_in: e.target.checked });
+  refresh();
+};
+document.getElementById("outmode").onchange = async (e) => {
+  await post("/ears/config", { output_mode: e.target.value });
+  refresh();
+};
+document.getElementById("reply").onclick = async () => {
+  await post("/ears/reply_now", { voice: document.getElementById("voice").value });
+  refresh();
+};
+document.getElementById("stopSound").onclick = async () => { await api("/stop", { method: "POST" }); };
+document.getElementById("clear").onclick = async () => { await api("/ears/clear", { method: "POST" }); lastSig = ""; refresh(); };
+
+document.getElementById("ctx").addEventListener("input", () => { ctxDirty = true; });
+document.getElementById("saveCtx").onclick = async () => {
+  const msg = document.getElementById("ctxMsg");
+  try {
+    await post("/ears/config", { custom_context: document.getElementById("ctx").value });
+    ctxDirty = false;
+    msg.textContent = "Сохранено"; msg.className = "note ok";
+  } catch (e) { msg.textContent = "Ошибка: " + e.message; msg.className = "note err"; }
+  refresh();
+};
+document.getElementById("clearHints").onclick = async () => { await api("/ears/hints/clear", { method: "POST" }); lastSig = ""; refresh(); };
+
+for (const id of ["apiUrl", "apiModel", "apiKey"]) {
+  document.getElementById(id).addEventListener("input", () => { apiDirty = true; });
+}
+document.querySelectorAll(".presets button").forEach(b => {
+  b.onclick = () => {
+    document.getElementById("apiUrl").value = b.dataset.url;
+    document.getElementById("apiModel").value = b.dataset.model;
+    apiDirty = true;
+    document.getElementById("apiKey").focus();
+  };
+});
+function apiMsg(text, ok) {
+  const el = document.getElementById("apiMsg");
+  el.textContent = text;
+  el.className = "note " + (ok ? "ok" : "err");
+}
+document.getElementById("saveApi").onclick = async () => {
+  const body = {
+    llm_url: document.getElementById("apiUrl").value.trim(),
+    llm_model: document.getElementById("apiModel").value.trim(),
+  };
+  const key = document.getElementById("apiKey").value.trim();
+  if (key) body.llm_api_key = key;
+  try {
+    await post("/ears/config", body);
+    document.getElementById("apiKey").value = "";
+    apiDirty = false;
+    apiMsg("Сохранено", true);
+  } catch (e) { apiMsg("Ошибка: " + e.message, false); }
+  refresh();
+};
+document.getElementById("testApi").onclick = async () => {
+  apiMsg("Проверяю...", true);
+  const body = {
+    llm_url: document.getElementById("apiUrl").value.trim(),
+    llm_model: document.getElementById("apiModel").value.trim(),
+  };
+  const key = document.getElementById("apiKey").value.trim();
+  if (key) body.llm_api_key = key;
+  try {
+    const r = await post("/ears/test_llm", body);
+    if (r.ok) apiMsg("OK, " + r.latency_ms + " ms: " + r.reply, true);
+    else apiMsg("Ошибка: " + r.error, false);
+  } catch (e) { apiMsg("Ошибка: " + e.message, false); }
+};
+document.getElementById("clearApi").onclick = async () => {
+  try {
+    await post("/ears/config", { clear_api_key: true });
+    document.getElementById("apiKey").value = "";
+    apiMsg("Ключ удалён", true);
+  } catch (e) { apiMsg("Ошибка: " + e.message, false); }
+  refresh();
+};
+
+async function sendHint() {
+  const input = document.getElementById("text");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  await post("/ears/hint", { text });
+  stick = true;
+  refresh();
+}
+async function sendText() {
+  const input = document.getElementById("text");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  stick = true;
+  await post("/ears/chat", { text, voice: document.getElementById("voice").value });
+  refresh();
+}
+document.getElementById("hint").onclick = sendHint;
+document.getElementById("send").onclick = sendText;
+document.getElementById("text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendHint(); }
+});
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

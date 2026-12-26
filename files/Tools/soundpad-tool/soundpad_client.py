@@ -123,6 +123,11 @@ class WindowsPipeTransport:
     def request(self, command: str) -> str:
         h = self._open()
         try:
+            # The pipe is a message-type pipe, but a handle reads in byte mode by default:
+            # a reply bigger than the buffer (a long sound list) would then be cut silently.
+            # Message read mode makes ReadFile report ERROR_MORE_DATA until the whole reply is read.
+            mode = ctypes.c_uint32(0x00000002)  # PIPE_READMODE_MESSAGE
+            self.k32.SetNamedPipeHandleState(h, ctypes.byref(mode), None, None)
             data = command.encode("utf-8")
             written = ctypes.c_uint32(0)
             if not self.k32.WriteFile(h, data, len(data), ctypes.byref(written), None):

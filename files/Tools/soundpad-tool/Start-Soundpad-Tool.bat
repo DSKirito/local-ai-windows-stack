@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Soundpad TTS tool (port 8089)
+title Voice Bot (Discord / VB-Cable / Soundpad), port 8089
 rem Folder of this file (normally C:\AI\Tools\soundpad-tool)
 set "TOOL_DIR=%~dp0"
 if "%TOOL_DIR:~-1%"=="\" set "TOOL_DIR=%TOOL_DIR:~0,-1%"

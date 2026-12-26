@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Голосовое управление ПК</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171a23;
+    --panel2: #1f2430;
+    --border: #2a3040;
+    --text: #e6eaf2;
+    --muted: #8b95a7;
+    --accent: #4f8cff;
+    --green: #2ecc71;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #a855f7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+    display: flex; flex-direction: column;
+  }
+  header {
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    padding: 12px 20px; display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .pill {
+    padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px; background: var(--panel2);
+    border: 1px solid var(--border);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .state-listening .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .state-armed .dot { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .state-thinking .dot { background: var(--purple); box-shadow: 0 0 10px var(--purple); }
+  .state-confirming .dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 7px 13px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500;
+    transition: background .15s, border-color .15s;
+  }
+  button:hover { background: #272d3d; border-color: #3d465c; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #3b7bff; }
+  button.danger { background: var(--red); border-color: var(--red); color: #fff; }
+  button.success { background: var(--green); border-color: var(--green); color: #081c10; font-weight: 600; }
+
+  main {
+    flex: 1; max-width: 1120px; width: 100%; margin: 0 auto; padding: 16px;
+    display: grid; grid-template-columns: 340px 1fr; gap: 16px;
+  }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card h2 { margin: 0; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  input, select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 13px; width: 100%;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .meta { font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+  .confirm-banner {
+    display: none; background: rgba(245, 158, 11, 0.14); border: 1px solid var(--amber);
+    border-radius: 12px; padding: 14px 16px; margin: 12px auto 0; max-width: 1120px; width: calc(100% - 32px);
+    align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .confirm-banner.visible { display: flex; }
+
+  .chat-card { min-height: 540px; max-height: calc(100vh - 130px); }
+  .log {
+    flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+    padding-right: 4px;
+  }
+  .msg {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; font-size: 13.5px; line-height: 1.45;
+  }
+  .msg.user { border-left: 3px solid var(--accent); }
+  .msg.assistant { border-left: 3px solid var(--green); }
+  .msg.system { background: transparent; border-style: dashed; color: var(--muted); font-size: 12px; padding: 6px 10px; }
+  .msg.confirm { border-left: 3px solid var(--amber); }
+  .msg.cancel { border-left: 3px solid var(--red); }
+  .msg.timer { border-left: 3px solid var(--purple); }
+  .msg-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  details.tools { margin-top: 8px; background: var(--bg); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+  details.tools summary { cursor: pointer; color: var(--accent); user-select: none; }
+  details.tools pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; color: #b7c2d6; font-size: 11.5px; }
+
+  .cmd-bar { display: flex; gap: 8px; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
+  .cmd-bar input { flex: 1; }
+  .presets { display: flex; flex-wrap: wrap; gap: 5px; }
+  .presets button { font-size: 11px; padding: 4px 8px; }
+  details.api-box > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text); }
+  .toast { font-size: 12px; color: var(--green); min-height: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1 id="titleName">Джарвис — Голосовое управление ПК</h1>
+    <span id="statePill" class="pill state-idle"><span class="dot"></span><span id="stateText">Загрузка...</span></span>
+  </div>
+  <div class="controls">
+    <button id="btnListen" class="primary" onclick="toggleListen()">Старт микрофона</button>
+    <button onclick="armNow()">Слушать команду</button>
+    <button id="btnMute" onclick="toggleTts()">Озвучка: ВКЛ</button>
+    <button onclick="stopTts()">Стоп голос</button>
+  </div>
+</header>
+
+<div id="confirmBanner" class="confirm-banner">
+  <div>
+    <strong>Требуется подтверждение опасного действия:</strong>
+    <div id="confirmDesc" style="margin-top:4px;font-size:14px;"></div>
+    <div class="meta" id="confirmTimer"></div>
+  </div>
+  <div class="row">
+    <button class="success" onclick="sendConfirm(true)">Подтвердить («да»)</button>
+    <button class="danger" onclick="sendConfirm(false)">Отмена («нет»)</button>
+  </div>
+</div>
+
+<main>
+  <div style="display:flex;flex-direction:column;gap:14px;">
+    <div class="card">
+      <h2>Настройки ассистента</h2>
+      <label>Имя ассистента (можно менять на любое)
+        <input id="inName" placeholder="Джарвис" />
+      </label>
+      <label>Кодовые слова (через запятую)
+        <input id="inWake" placeholder="джарвис, компьютер" />
+      </label>
+      <label>Глобальный хоткей активации
+        <input id="inHotkey" placeholder="ctrl+alt+space" />
+      </label>
+      <label>Голос Silero (RU)
+        <select id="inVoice"></select>
+      </label>
+      <div class="row">
+        <button class="primary" style="flex:1" onclick="saveBasic()">Сохранить</button>
+      </div>
+      <div class="toast" id="basicToast"></div>
+      <div class="meta" id="deviceMeta"></div>
+    </div>
+
+    <div class="card">
+      <details class="api-box">
+        <summary>Модель и API-ключ</summary>
+        <div style="display:flex;flex-direction:column;gap:9px;margin-top:10px;">
+          <div class="presets">
+            <button onclick="preset('local')">Qwen4 (локально)</button>
+            <button onclick="preset('deepseek')">DeepSeek</button>
+            <button onclick="preset('openai')">OpenAI</button>
+            <button onclick="preset('xai')">xAI Grok</button>
+            <button onclick="preset('gemini')">Gemini</button>
+            <button onclick="preset('openrouter')">OpenRouter</button>
+          </div>
+          <label>API Base URL
+            <input id="inUrl" />
+          </label>
+          <label>Модель
+            <input id="inModel" />
+          </label>
+          <label>API-ключ <span id="keyHint" style="color:var(--green)"></span>
+            <input id="inKey" type="password" placeholder="Оставьте пустым для локальной или не меняйте" />
+          </label>
+          <label>Уровень размышления (reasoning_effort)
+            <select id="inEffort">
+              <option value="high">high (максимум ума)</option>
+              <option value="medium">medium (баланс)</option>
+              <option value="low">low (быстрее)</option>
+              <option value="default">default (не передавать)</option>
+            </select>
+          </label>
+          <div class="row">
+            <button class="primary" style="flex:1" onclick="saveLlm()">Сохранить</button>
+            <button onclick="testLlm()">Тест</button>
+          </div>
+          <div class="toast" id="llmToast"></div>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div class="card chat-card">
+    <div class="row" style="justify-content:space-between;">
+      <h2>Журнал команд и действий</h2>
+      <button style="padding:4px 9px;font-size:12px;" onclick="clearHistory()">Очистить</button>
+    </div>
+    <div class="log" id="logBox"></div>
+    <form class="cmd-bar" onsubmit="sendCmd(event)">
+      <input id="cmdInput" placeholder="Напиши команду ПК (например: проверь температуру видеокарты, открой YouTube)..." autocomplete="off" />
+      <button class="primary" type="submit">Выполнить</button>
+    </form>
+  </div>
+</main>
+
+<script>
+let initialized = false;
+let currentListening = false;
+let currentTts = true;
+let lastLogLen = -1;
+
+const STATE_LABELS = {
+  idle: 'Микрофон выкл',
+  listening: 'Слушаю кодовое слово',
+  armed: 'Слушаю команду!',
+  thinking: 'Думаю / выполняю...',
+  confirming: 'Жду подтверждения'
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/status');
+    const d = await r.json();
+    currentListening = d.listening;
+    currentTts = d.config.tts_enabled;
+
+    document.getElementById('titleName').textContent = d.config.assistant_name + ' — Голосовое управление ПК';
+    const pill = document.getElementById('statePill');
+    pill.className = 'pill state-' + d.state;
+    let st = STATE_LABELS[d.state] || d.state;
+    if (d.state === 'armed' && d.armed_remaining_sec > 0) st += ' (' + d.armed_remaining_sec + 'с)';
+    document.getElementById('stateText').textContent = st;
+
+    const btnL = document.getElementById('btnListen');
+    btnL.textContent = d.listening ? 'Стоп микрофон' : 'Старт микрофона';
+    btnL.className = d.listening ? '' : 'primary';
+    document.getElementById('btnMute').textContent = 'Озвучка: ' + (currentTts ? 'ВКЛ' : 'ВЫКЛ');
+
+    const cb = document.getElementById('confirmBanner');
+    if (d.pending_action) {
+      cb.classList.add('visible');
+      document.getElementById('confirmDesc').textContent = d.pending_action.description_ru;
+      document.getElementById('confirmTimer').textContent = 'Осталось ' + d.pending_action.remaining_sec + ' сек. Скажи «да» или «отмена».';
+    } else {
+      cb.classList.remove('visible');
+    }
+
+    let meta = 'Микрофон: ' + (d.mic_name || '—');
+    if (d.mic_error) meta += ' | Ошибка: ' + d.mic_error;
+    meta += '<br>Хоткей: ' + d.hotkey + (d.hotkey_ok ? ' (активен)' : (' (' + (d.hotkey_error || 'не активен') + ')'));
+    meta += '<br>Whisper: ' + (d.whisper_loaded ? 'готов' : 'загрузка...') + ' | TTS: ' + (d.tts_loaded ? 'готов' : 'загрузка...');
+    if (d.last_heard) meta += '<br>Последняя фраза (' + d.last_stt_ms + ' мс): «' + esc(d.last_heard) + '»';
+    document.getElementById('deviceMeta').innerHTML = meta;
+
+    if (!initialized) {
+      document.getElementById('inName').value = d.config.assistant_name || '';
+      document.getElementById('inWake').value = (d.config.wake_words || []).join(', ');
+      document.getElementById('inHotkey').value = d.config.hotkey || '';
+      const sel = document.getElementById('inVoice');
+      sel.innerHTML = (d.available_voices || []).map(v => '<option value="'+v+'">'+v+'</option>').join('');
+      sel.value = d.config.voice || 'eugene';
+      document.getElementById('inUrl').value = d.config.llm_url || '';
+      document.getElementById('inModel').value = d.config.llm_model || '';
+      document.getElementById('inEffort').value = d.config.reasoning_effort || 'high';
+      document.getElementById('keyHint').textContent = d.config.has_api_key ? '(задан: ' + d.config.llm_api_key_masked + ')' : '(не задан)';
+      initialized = true;
+    }
+
+    const logStr = JSON.stringify(d.log);
+    if (logStr.length !== lastLogLen) {
+      lastLogLen = logStr.length;
+      renderLog(d.log || []);
+    }
+  } catch (e) {}
+}
+
+function renderLog(items) {
+  const box = document.getElementById('logBox');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.innerHTML = items.map(it => {
+    let label = it.kind === 'user' ? ('Вы' + (it.source ? ' ('+it.source+')' : ''))
+      : it.kind === 'assistant' ? ('Ассистент' + (it.latency_ms ? ' · ' + it.latency_ms + ' мс' : ''))
+      : it.kind === 'timer' ? 'Таймер'
+      : it.kind === 'confirm' ? 'Подтверждено'
+      : it.kind === 'cancel' ? 'Отменено' : 'Система';
+    let toolsHtml = '';
+    if (it.tool_calls && it.tool_calls.length) {
+      const inner = it.tool_calls.map(tc =>
+        '[' + tc.ms + ' мс] ' + tc.tool + '(' + JSON.stringify(tc.args) + ') -> ' + JSON.stringify(tc.result)
+      ).join('\n');
+      toolsHtml = '<details class="tools"><summary>Инструменты (' + it.tool_calls.length + ')</summary><pre>' + esc(inner) + '</pre></details>';
+    }
+    return '<div class="msg ' + esc(it.kind) + '"><div class="msg-head"><span>' + esc(label) + '</span><span>' + esc(it.ts) + '</span></div><div>' + esc(it.text) + '</div>' + toolsHtml + '</div>';
+  }).join('');
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+async function toggleListen() {
+  await fetch(currentListening ? '/api/listen/stop' : '/api/listen/start', { method: 'POST' });
+  poll();
+}
+async function armNow() {
+  await fetch('/api/arm', { method: 'POST' });
+  poll();
+}
+async function toggleTts() {
+  await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ tts_enabled: !currentTts }) });
+  poll();
+}
+async function stopTts() {
+  await fetch('/api/tts/stop', { method: 'POST' });
+}
+async function sendConfirm(approve) {
+  await fetch('/api/confirm', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ approve }) });
+  poll();
+}
+async function saveBasic() {
+  const body = {
+    assistant_name: document.getElementById('inName').value.trim(),
+    wake_words: document.getElementById('inWake').value,
+    hotkey: document.getElementById('inHotkey').value.trim(),
+    voice: document.getElementById('inVoice').value
+  };
+  const r = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const d = await r.json();
+  document.getElementById('inWake').value = (d.config.wake_words || []).join(', ');
+  document.getElementById('basicToast').textContent = d.hotkey_ok ? 'Сохранено!' : ('Сохранено (хоткей: ' + d.hotkey_error + ')');
+  setTimeout(() => document.getElementById('basicToast').textContent = '', 3500);
+  poll();
+}
+function preset(p) {
+  const map = {
+    local: ['http://127.0.0.1:8085/v1', 'Qwen4-35B-A3B-Uncensored-NVFP4', 'high'],
+    deepseek: ['https://api.deepseek.com/v1', 'deepseek-chat', 'default'],
+    openai: ['https://api.openai.com/v1', 'gpt-4o-mini', 'default'],
+    xai: ['https://api.x.ai/v1', 'grok-3-mini', 'default'],
+    gemini: ['https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash', 'default'],
+    openrouter: ['https://openrouter.ai/api/v1', 'openai/gpt-4o-mini', 'default']
+  };
+  const [u, m, e] = map[p];
+  document.getElementById('inUrl').value = u;
+  document.getElementById('inModel').value = m;
+  document.getElementById('inEffort').value = e;
+}
+async function saveLlm() {
+  const keyVal = document.getElementById('inKey').value.trim();
+  const body = {
+    llm_url: document.getElementById('inUrl').value.trim(),
+    llm_model: document.getElementById('inModel').value.trim(),
+    reasoning_effort: document.getElementById('inEffort').value
+  };
+  if (keyVal) body.llm_api_key = keyVal;
+  const r = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const d = await r.json();
+  document.getElementById('inKey').value = '';
+  document.getElementById('keyHint').textContent = d.config.has_api_key ? '(задан: ' + d.config.llm_api_key_masked + ')' : '(не задан)';
+  document.getElementById('llmToast').textContent = 'Настройки модели сохранены!';
+  setTimeout(() => document.getElementById('llmToast').textContent = '', 3500);
+}
+async function testLlm() {
+  document.getElementById('llmToast').textContent = 'Проверяю связь...';
+  const r = await fetch('/api/llm/test', { method: 'POST' });
+  const d = await r.json();
+  document.getElementById('llmToast').textContent = d.ok
+    ? ('ОК (' + d.latency_ms + ' мс): ' + d.reply)
+    : ('Ошибка: ' + d.error);
+}
+async function sendCmd(ev) {
+  ev.preventDefault();
+  const inp = document.getElementById('cmdInput');
+  const txt = inp.value.trim();
+  if (!txt) return;
+  inp.value = '';
+  await fetch('/api/command', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ text: txt }) });
+  poll();
+}
+async function clearHistory() {
+  await fetch('/api/history/clear', { method: 'POST' });
+  poll();
+}
+
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

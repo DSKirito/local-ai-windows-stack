@@ -101,9 +101,9 @@ if not exist "%ROOT%\Tools\hybrid-pipe\Register-HybridPipe.ps1" goto hybrid_read
 echo [*] Checking hybrid Cloud + Local pipe in Open WebUI...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\Tools\hybrid-pipe\Register-HybridPipe.ps1" -Root "%ROOT%"
 :hybrid_ready
-rem ---- Optional: Soundpad tool registration (module 7). The tool itself is started on demand with Start-Soundpad-Tool.bat ----
+rem ---- Optional: voice bot registration (module 7, "Voice Bot (Discord / VB-Cable / Soundpad)"): tool server + Pipe. The bot itself is started on demand with Start-Voice-Bot.bat ----
 if not exist "%ROOT%\Tools\soundpad-tool\Register-SoundpadTool.ps1" goto soundpad_ready
-echo [*] Checking Soundpad tool connection in Open WebUI...
+echo [*] Checking voice bot (Discord / VB-Cable / Soundpad) in Open WebUI...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\Tools\soundpad-tool\Register-SoundpadTool.ps1" -Root "%ROOT%" -RestartOpenWebUI
 :soundpad_ready
 echo.
