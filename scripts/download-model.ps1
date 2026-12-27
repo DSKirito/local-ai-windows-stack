@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Скачивает модель с Hugging Face в папку моделей локального ИИ (с докачкой).
 
@@ -49,6 +49,7 @@ $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $Root = $Root.TrimEnd('\')
 $MmprojFile = ''
+$ExtraFiles = @()
 
 # ---- Каталог проверенных моделей (репозитории и файлы сверены с Hugging Face) ----
 # SizeGb - размер файла в ГБ, как его показывает Windows (ГиБ).
@@ -58,6 +59,8 @@ $Catalog = @(
     [pscustomobject]@{ Name = 'qwen4-abliterated'; Group = 'Basalt (NVIDIA RTX 50xx)'; Vram = '16 ГБ'; SizeGb = 32.0; Repo = 'SC117/Qwen4-35B-A3B-abliterated-Basalt';         File = 'Qwen4-35B-A3B-abliterated-NVFP4.basalt';        About = 'Qwen4 с убранными отказами другим способом (abliterated)' }
     [pscustomobject]@{ Name = 'qwen4-gguf';         Group = 'Qwen4 в формате GGUF (RTX 30/40, AMD/Intel через Vulkan, ноутбуки с 32+ ГБ RAM)'; Vram = '24+ ГБ или RAM'; SizeGb = 32.8; Repo = 'omko-ai/Qwen4-35B-A3B-llama_cpp-GGUF'; File = 'Qwen4-35B-A3B-llama_cpp-Q4_K_M-35.2GB.gguf'; SubDir = 'Qwen4-35B-A3B-Q4_K_M'; Mmproj = 'mmproj-Qwen4-35B-A3B-llama_cpp-F16-0.9GB.gguf'; About = 'Qwen4 через llama-server, высокое качество (Q4_K_M), понимает картинки' }
     [pscustomobject]@{ Name = 'qwen4-gguf-compact'; Group = 'Qwen4 в формате GGUF (RTX 30/40, AMD/Intel через Vulkan, ноутбуки с 32+ ГБ RAM)'; Vram = '16 ГБ'; SizeGb = 22.8; Repo = 'omko-ai/Qwen4-35B-A3B-llama_cpp-GGUF'; File = 'Qwen4-35B-A3B-llama_cpp-IQ2_XS-24.5GB.gguf'; SubDir = 'Qwen4-35B-A3B-IQ2_XS'; Mmproj = 'mmproj-Qwen4-35B-A3B-llama_cpp-F16-0.9GB.gguf'; About = 'Компактная Qwen4 (IQ2_XS): помещается в 16 ГБ видеопамяти, понимает картинки' }
+    [pscustomobject]@{ Name = 'qwen4-gguf-abliterated'; Group = 'Qwen4 в формате GGUF (RTX 30/40, AMD/Intel через Vulkan, ноутбуки с 32+ ГБ RAM)'; Vram = '24+ ГБ или RAM'; SizeGb = 29.8; Repo = 'huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF'; File = 'unsloth/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'; ExtraFiles = @('unsloth/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf'); SubDir = 'Huihui-Qwen4-35B-A3B-abliterated-UD-IQ4_XS'; Mmproj = 'unsloth/mmproj-BF16.gguf'; About = 'Huihui Qwen4 abliterated (Unsloth UD-IQ4_XS, 2 части + mmproj): без отказов, понимает картинки' }
+    [pscustomobject]@{ Name = 'qwen4-gguf-abliterated-compact'; Group = 'Qwen4 в формате GGUF (RTX 30/40, AMD/Intel через Vulkan, ноутбуки с 32+ ГБ RAM)'; Vram = '16 ГБ'; SizeGb = 22.8; Repo = 'huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF'; File = 'unsloth/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf'; ExtraFiles = @('unsloth/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf'); SubDir = 'Huihui-Qwen4-35B-A3B-abliterated-UD-IQ2_XS'; Mmproj = 'unsloth/mmproj-BF16.gguf'; About = 'Компактная Huihui Qwen4 abliterated (Unsloth UD-IQ2_XS, 2 части + mmproj): для 16 ГБ VRAM' }
     [pscustomobject]@{ Name = 'qwen3-8b';          Group = 'GGUF, 8 ГБ видеопамяти';   Vram = '8 ГБ';  SizeGb = 4.7;  Repo = 'unsloth/Qwen3-8B-GGUF';                          File = 'Qwen3-8B-Q4_K_M.gguf';                          About = 'Компактная модель на каждый день, хорошо знает русский' }
     [pscustomobject]@{ Name = 'llama31-8b';        Group = 'GGUF, 8 ГБ видеопамяти';   Vram = '8 ГБ';  SizeGb = 4.6;  Repo = 'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF';      File = 'Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf';        About = 'Лёгкий чат, лучше всего на английском' }
     [pscustomobject]@{ Name = 'gemma3-12b';        Group = 'GGUF, 12 ГБ видеопамяти';  Vram = '12 ГБ'; SizeGb = 6.8;  Repo = 'unsloth/gemma-3-12b-it-GGUF';                    File = 'gemma-3-12b-it-Q4_K_M.gguf';                    About = 'Аккуратные тексты и пересказы от Google' }
@@ -103,6 +106,7 @@ if ($Model) {
     $Url = ''
     if (-not $SubDir -and $pick.PSObject.Properties['SubDir'] -and $pick.SubDir) { $SubDir = $pick.SubDir }
     $MmprojFile = if ($pick.PSObject.Properties['Mmproj']) { [string]$pick.Mmproj } else { '' }
+    $ExtraFiles = if ($pick.PSObject.Properties['ExtraFiles'] -and $pick.ExtraFiles) { @($pick.ExtraFiles) } else { @() }
     Write-Host ("Выбрана модель: {0} - {1}" -f $pick.Name, $pick.About) -ForegroundColor Cyan
 }
 
@@ -167,9 +171,20 @@ if ((Test-Path $destFile) -and -not (Test-Path "$destFile.aria2") -and ((Get-Ite
     Write-Host ("Готово: {0:N2} ГБ" -f ((Get-Item $destFile).Length / 1GB)) -ForegroundColor Green
 }
 
+# Многочастные GGUF: скачиваем остальные части в ту же подпапку
+foreach ($extra in $ExtraFiles) {
+    $encExtra = ($extra -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    $extraUrl = "https://huggingface.co/$($pick.Repo)/resolve/$Revision/$encExtra"
+    Write-Host ""
+    Write-Host "Дополнительная часть модели: $extra" -ForegroundColor Cyan
+    & $PSCommandPath -Url $extraUrl -SubDir $SubDir -Root $Root -Type $Type
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 # Модель со зрением: скачиваем mmproj в ту же подпапку (sync-models.ps1 сам подключит его через --mmproj)
 if ($MmprojFile) {
-    $mmUrl = "https://huggingface.co/$($pick.Repo)/resolve/$Revision/$([uri]::EscapeDataString($MmprojFile))"
+    $encMm = ($MmprojFile -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    $mmUrl = "https://huggingface.co/$($pick.Repo)/resolve/$Revision/$encMm"
     Write-Host ""
     Write-Host "Файл зрения (mmproj): $MmprojFile" -ForegroundColor Cyan
     & $PSCommandPath -Url $mmUrl -SubDir $SubDir -Root $Root -Type gguf

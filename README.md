@@ -109,6 +109,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Model qwe
 | `qwen4-abliterated` | Qwen4-35B-A3B-abliterated-NVFP4 | `.basalt` | ~32 ГБ | 16 ГБ, RTX 50xx | Qwen4 с отказами, убранными другим способом |
 | `qwen4-gguf` | Qwen4-35B-A3B GGUF Q4_K_M + mmproj | `.gguf` | ~32.8 + 0.8 ГБ | 24+ ГБ или 32+ ГБ ОЗУ | Qwen4 для карт без RTX 50xx, хорошее качество, понимает картинки |
 | `qwen4-gguf-compact` | Qwen4-35B-A3B GGUF IQ2_XS + mmproj | `.gguf` | ~22.8 + 0.8 ГБ | 16 ГБ | Сжатая Qwen4 для 16 ГБ без RTX 50xx, понимает картинки |
+| `qwen4-gguf-abliterated` | Huihui Qwen4-35B-A3B abliterated UD-IQ4_XS + mmproj | `.gguf` | ~29.8 + 0.8 ГБ | 24+ ГБ или 32+ ГБ ОЗУ | Qwen4 без фильтров отказа (Unsloth Dynamic, 2 части), понимает картинки |
+| `qwen4-gguf-abliterated-compact` | Huihui Qwen4-35B-A3B abliterated UD-IQ2_XS + mmproj | `.gguf` | ~22.8 + 0.8 ГБ | 16 ГБ | Сжатая Qwen4 без отказов (Unsloth Dynamic, 2 части) для 16 ГБ, понимает картинки |
 | `qwen3-8b` | Qwen3-8B Q4_K_M | `.gguf` | ~4.7 ГБ | 8 ГБ | Небольшая модель на каждый день, хорошо знает русский |
 | `llama31-8b` | Llama 3.1 8B Instruct Q4_K_M | `.gguf` | ~4.6 ГБ | 8 ГБ | Лёгкий чат, лучше на английском |
 | `gemma3-12b` | Gemma 3 12B Instruct Q4_K_M | `.gguf` | ~6.8 ГБ | 12 ГБ | Тексты, пересказы, объяснения |
@@ -132,6 +134,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Model qwe
 `qwen4` и `qwen4-uncensored` отличаются только поведением. Обычная версия иногда отказывается отвечать на спорные просьбы, у версии без цензуры эти ограничения сняты.
 
 Файлы Qwen4 в GGUF весят 24–35 ГБ, потому что внутри лежит большая таблица n-gram эмбеддингов, около 11,5 ГБ. При скачивании `qwen4-gguf` и `qwen4-gguf-compact` скрипт сам кладёт рядом файл зрения `mmproj`, в отдельную подпапку `Models\GGUF\Qwen4-35B-A3B-Q4_K_M\` или `Models\GGUF\Qwen4-35B-A3B-IQ2_XS\`. Для этих моделей нужен llama.cpp b12969 или новее, установщик ставит свежий.
+
+Для `qwen4-gguf-abliterated` и `qwen4-gguf-abliterated-compact` используются готовые пропатченные кванты из [huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF](https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF) (скрипт сам скачивает обе части GGUF и `mmproj-BF16.gguf` в одну подпапку). Если нужен другой квант Unsloth (`UD-IQ1_S`–`BF16`) или своя глубина снятия отказов (`--start-layer` / `--end-layer`), в том же репозитории есть папка [`patch-unsloth`](https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/tree/main/patch-unsloth) с патчером весов (~65 ГБ).
 
 Любую другую модель можно скачать через `-Repo <автор>/<репозиторий> -File <файл>` или просто скопировать в нужную папку и запустить `Refresh-Models.bat`. Модель из нескольких частей и файл `mmproj` кладите в отдельную подпапку вместе с моделью.
 
