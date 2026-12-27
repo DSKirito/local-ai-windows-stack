@@ -60,9 +60,8 @@ function Add-Entry([string]$id, [string]$engine, [string]$path, [string]$cmd, [s
 foreach ($f in (Get-ModelFiles $BasaltDir '*.basalt')) {
     if (Test-Incomplete $f) { Write-Host "  skip (incomplete): $($f.Name)"; continue }
     $id = Add-Entry_Reserve (ConvertTo-Id $f.BaseName)
-    # --allowed-host: lets Open WebUI (Docker) reach Basalt via host.docker.internal
     # --max-context 262144: large context window; --fit-max-tokens: KV cache grows as needed
-    $cmd = '"' + $BasaltExe + '" serve --model "' + $f.FullName + '" --alias "' + $id + '" --host 127.0.0.1 --port ${PORT} --health-loading 503 --allowed-host host.docker.internal --max-context 262144 --fit-max-tokens --vision dynamic'
+    $cmd = '"' + $BasaltExe + '" serve --model "' + $f.FullName + '" --alias "' + $id + '" --host 127.0.0.1 --port ${PORT} --health-loading 503 --max-context 262144 --fit-max-tokens --vision dynamic'
     Add-Entry $id 'Basalt' $f.FullName $cmd ('Basalt: ' + $f.Name)
 }
 

@@ -1,19 +1,21 @@
 ﻿<#
 .SYNOPSIS
-  Модульный установщик локального ИИ в C:\AI (Windows 11) с выборочной установкой и автонастройкой Open WebUI.
+  Модульный установщик локального ИИ в C:\AI (Windows 11): Goose Desktop 1.64.0, llama-swap и дополнительные модули.
 
 .DESCRIPTION
   Всегда ставит базу: структуру папок C:\AI, llama-swap, Basalt, llama.cpp (llama-server),
-  Open WebUI + SearXNG, aria2 и файлы Start-AI.bat / Stop-AI.bat / Refresh-Models.bat.
+  Goose Desktop 1.64.0 с патчем Live Voice, голосовой мост goose-voice, скиллы, aria2
+  и файлы Start-AI.bat / Stop-AI.bat / Refresh-Models.bat. Docker и Open WebUI не нужны.
   Дополнительно можно выбрать модули:
     1. Build Tools  (build-mcp, порт 8086)  - файлы в Projects, сборка .exe, сайты, документы
     2. Браузер и медиа                     - Playwright/Chromium, ffmpeg, yt-dlp, faster-whisper (включает модуль 1)
     3. Локальный голос (порт 8087)         - Piper (dmitri, irina) + faster-whisper
     4. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
     5. КОМПАС-3D (kompas-mcp, порт 8088)   - экспериментально, выключен по умолчанию, нужен установленный КОМПАС-3D
-    6. Гибрид: облако + локальная модель    - Pipe для Open WebUI (меньше 1 МБ), выключен по умолчанию
+    6. Гибрид: облако + локальная модель    - старый Pipe, оставлен в репозитории, выключен по умолчанию
     7. Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089) - голосовой бот для Discord и игр, выключен по умолчанию
     8. Голосовое управление ПК (pc-voice-control, порт 8090) - команды компьютеру голосом, выключен по умолчанию
+    9. Google Colab (colab-mcp, порт 8091) - блокноты Google Colab из Goose, выключен по умолчанию
 
   База сама включает зрение Basalt: модели .basalt (например, Qwen4-35B-A3B-NVFP4) запускаются
   с --vision dynamic, а в <Root>\Engines\Basalt\bin кладутся общие библиотеки FFmpeg 9.1.
@@ -24,7 +26,7 @@
   используйте -Preset или флаги модулей (тогда меню не показывается).
   Скрипт можно запускать повторно, например чтобы позже добавить голос или ComfyUI:
   уже установленное не скачивается заново, модели и настройки не удаляются, а уже
-  установленные ранее модули остаются включёнными в автонастройке Open WebUI.
+  установленные ранее модули не удаляются.
 
 .PARAMETER Root
   Куда ставить. По умолчанию C:\AI. Можно писать и -InstallRoot.
@@ -81,11 +83,13 @@ param(
     [string]$Preset,
     [switch]$WithBuildTools,
     [switch]$WithBrowserMedia,
+    [Alias('WithVoiceServer')]
     [switch]$WithVoice,
     [switch]$WithVisionModel,   # устарел: зрение уже встроено в Basalt (--vision dynamic); параметр ничего не делает
     [switch]$WithComfyUI,
     [switch]$WithKompas,        # экспериментальный модуль КОМПАС-3D (kompas-mcp, порт 8088), выключен по умолчанию
     [switch]$WithHybridPipe,    # модуль 6: гибридный Pipe «облако + локальная модель» для Open WebUI, выключен по умолчанию
+    [switch]$WithColabMCP,      # модуль 9: Google Colab (colab-mcp, порт 8091), выключен по умолчанию
     [Alias('WithSoundpad')]
     [switch]$WithVoiceBot,      # модуль 7: Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089), выключен по умолчанию. -WithSoundpad оставлен как псевдоним
     [switch]$WithPCVoiceControl, # модуль 8: голосовое управление ПК (pc-voice-control, порт 8090), выключен по умолчанию
@@ -117,7 +121,7 @@ if (-not (Test-Path $FilesDir)) {
 }
 
 # ================================================================ Выбор модулей
-$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false; Hybrid = $false; Soundpad = $false; PCVoice = $false }
+$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false; Hybrid = $false; Soundpad = $false; PCVoice = $false; Colab = $false }
 
 function Read-YesNo([string]$Question, [bool]$Default) {
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
@@ -132,18 +136,18 @@ function Read-YesNo([string]$Question, [bool]$Default) {
 
 function Set-Preset([string]$p) {
     switch ($p) {
-        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; PCVoice = $false }
-        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; PCVoice = $false }
-        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; PCVoice = $false }
+        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
+        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
+        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
     }
 }
 
 function Show-ModuleMenu {
     Write-Host ""
     Write-Host "Что установить? База ставится всегда: папки $Root, llama-swap, Basalt, llama-server," -ForegroundColor Cyan
-    Write-Host "Open WebUI + SearXNG (чат и поиск в интернете), aria2, Start-AI.bat / Stop-AI.bat." -ForegroundColor Cyan
+    Write-Host "Goose Desktop 1.64.0 с локальным голосом, скиллы, aria2, Start-AI.bat / Stop-AI.bat." -ForegroundColor Cyan
     Write-Host ""
-    Write-Host "  1. База            - только чат с моделями и поиск в интернете"
+    Write-Host "  1. База            - Goose Desktop и локальные модели, без дополнительных модулей"
     Write-Host "  2. Рекомендуемая   - база + инструменты, браузер и медиа, голос (БЕЗ ComfyUI)"
     Write-Host "  3. Полная          - всё, включая ComfyUI для генерации картинок (+20-25 ГБ)"
     Write-Host "  4. Выбрать модули вручную"
@@ -173,7 +177,7 @@ function Show-ModuleMenu {
     }
 }
 
-$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas -or $WithHybridPipe -or $WithVoiceBot -or $WithPCVoiceControl
+$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas -or $WithHybridPipe -or $WithVoiceBot -or $WithPCVoiceControl -or $WithColabMCP
 if ($Preset) {
     Set-Preset $Preset
     if ($anyFlag) {
@@ -219,6 +223,11 @@ if ($WithPCVoiceControl) { $sel.PCVoice = $true }
 if ($menuShown -and -not $script:manualModules -and -not $WithPCVoiceControl -and -not $NonInteractive) {
     $sel.PCVoice = Read-YesNo "Дополнительно: модуль 8 - Голосовое управление ПК: открывать программы, менять громкость, смотреть экран по голосовой команде (порт 8090, ~1,5 ГБ, своё окружение Python)?" $false
 }
+# Google Colab тоже ставится только по явному выбору.
+if ($WithColabMCP) { $sel.Colab = $true }
+if ($menuShown -and -not $script:manualModules -and -not $WithColabMCP -and -not $NonInteractive) {
+    $sel.Colab = Read-YesNo "Дополнительно: модуль 9 - Google Colab (colab-mcp): работа с блокнотами Colab из Goose (порт 8091)?" $false
+}
 if ($sel.Browser) { $sel.Build = $true }   # браузер и медиа - это дополнительные инструменты build-mcp
 
 # Модули, установленные раньше, не отключаем при повторном запуске
@@ -231,6 +240,7 @@ $prev = [ordered]@{
     Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
     Soundpad = (Test-Path "$Root\Tools\soundpad-tool\server.py")
     PCVoice  = (Test-Path "$Root\Tools\pc-voice-control\server.py")
+    Colab    = (Test-Path "$Root\Tools\colab-mcp\http_server.py")
 }
 $eff = [ordered]@{}
 foreach ($k in @($sel.Keys)) { $eff[$k] = [bool]($sel[$k] -or $prev[$k]) }
@@ -248,81 +258,15 @@ Write-Host ("  5. КОМПАС-3D (экспериментально)   " + (YesN
 Write-Host ("  6. Гибрид: облако + локальная     " + (YesNo $sel.Hybrid))
 Write-Host ("  7. Голосовой бот (Discord / VB-Cable / Soundpad) (порт 8089) " + (YesNo $sel.Soundpad))
 Write-Host ("  8. Голосовое управление ПК (порт 8090) " + (YesNo $sel.PCVoice))
+Write-Host ("  9. Google Colab (порт 8091)        " + (YesNo $sel.Colab))
 if ($WithVisionModel) { Info "-WithVisionModel больше не нужен: основная модель .basalt на Basalt уже понимает фото и видео (--vision dynamic). Отдельная vision-модель не скачивается." }
 $kept = @($sel.Keys | Where-Object { $prev[$_] -and -not $sel[$_] })
 if ($kept.Count -gt 0) { Info ("Ранее установленные модули сохраняются: " + ($kept -join ', ')) }
 
 # ---------------------------------------------------------------- Проверка перед установкой
-Step "Проверка перед установкой (Docker, WSL 2, видеокарта, место на диске)"
+Step "Проверка перед установкой (видеокарта, место на диске)"
 $canAsk = -not $NonInteractive
 try { if ([Console]::IsInputRedirected) { $canAsk = $false } } catch { }
-
-# --- Docker ---
-$dockerExe = $null
-foreach ($c in @("$Root\Docker\resources\bin\docker.exe", "$env:ProgramFiles\Docker\Docker\resources\bin\docker.exe")) {
-    if ($c -and (Test-Path -LiteralPath $c)) { $dockerExe = $c; break }
-}
-if (-not $dockerExe) {
-    $dc = Get-Command docker.exe -ErrorAction SilentlyContinue
-    if (-not $dc) { $dc = Get-Command docker -ErrorAction SilentlyContinue }
-    if ($dc) { $dockerExe = $dc.Source }
-}
-$dockerReady = $false
-if ($dockerExe) {
-    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { & $dockerExe info --format '{{.ServerVersion}}' 2>$null | Out-Null; $dockerReady = ($LASTEXITCODE -eq 0) } catch { $dockerReady = $false }
-    $ErrorActionPreference = $prevEap
-    if ($dockerReady) {
-        Ok "Docker найден и запущен: $dockerExe"
-    } else {
-        Warn "Docker Desktop установлен, но сейчас не запущен: $dockerExe"
-        Info "Это не мешает установке. Запустите Docker Desktop из меню Пуск или просто запустите Start-AI.bat - он запустит Docker сам."
-    }
-} else {
-    Warn "Docker Desktop не найден. Без него не запустятся Open WebUI (чат в браузере) и SearXNG (поиск в интернете)."
-    Info "Docker Desktop работает через WSL 2. Остальную часть $Root можно установить уже сейчас, а Docker поставить позже."
-    $winget = Get-Command winget -ErrorAction SilentlyContinue
-    $installedDocker = $false
-    if ($winget -and $canAsk) {
-        if (Read-YesNo "Установить Docker Desktop автоматически через winget (в стандартную папку Program Files)?" $true) {
-            Info "Устанавливаю Docker Desktop. Windows может попросить разрешение администратора - согласитесь."
-            $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-            try {
-                & winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
-                if ($LASTEXITCODE -eq 0) { $installedDocker = $true; Ok "Docker Desktop установлен" }
-                else { Warn "winget завершился с кодом $LASTEXITCODE. Docker можно поставить вручную (см. ниже)." }
-            } catch { Warn "Не удалось запустить winget: $($_.Exception.Message)" }
-            $ErrorActionPreference = $prevEap
-            if ($installedDocker) {
-                Warn "Если WSL 2 ещё не был включён, перезагрузите компьютер после установки."
-                Info "После перезагрузки запустите Docker Desktop из меню Пуск и примите условия."
-            }
-        } else {
-            Info "Хорошо, Docker можно поставить позже."
-        }
-    }
-    if (-not $installedDocker) {
-        Info "Скачать Docker Desktop: https://www.docker.com/products/docker-desktop/"
-        Info "Или командой: winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements"
-        Info "Чтобы поставить Docker в $Root\Docker, запустите установщик так: `"Docker Desktop Installer.exe`" install --installation-dir=$Root\Docker"
-        Info "Если WSL 2 ещё не был включён, после установки Docker перезагрузите компьютер."
-    }
-}
-
-# --- WSL 2 ---
-$wsl = Get-Command wsl.exe -ErrorAction SilentlyContinue
-if (-not $wsl) {
-    Warn "WSL не найден. Docker Desktop нужен WSL 2: выполните в PowerShell от имени администратора команду wsl --install и перезагрузите компьютер."
-} else {
-    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try {
-        $ws = (& wsl.exe --status 2>&1 | Out-String) -replace "`0", ""
-        $wslCode = $LASTEXITCODE
-    } catch { $ws = ''; $wslCode = 1 }
-    $ErrorActionPreference = $prevEap
-    if ($wslCode -eq 0) { Ok "WSL установлен (нужен для Docker Desktop)" }
-    else { Warn "WSL 2, похоже, не включён. Для Docker Desktop выполните в PowerShell от имени администратора: wsl --install  и перезагрузите компьютер." }
-}
 
 # --- Видеокарта ---
 $gpuName = ''
@@ -392,12 +336,13 @@ try {
 Step "Создаю структуру папок"
 $dirs = @(
     $Root,
-    "$Root\Docker-Data",
     "$Root\Engines\Basalt",
     "$Root\Engines\llama-server",
     "$Root\Models\Basalt",
     "$Root\Models\GGUF",
-    "$Root\Open-WebUI\searxng",
+    "$Root\goose-voice",
+    "$Root\goose-workspace",
+    "$Root\neuledge-context",
     "$Root\Router",
     "$Root\Tools\aria2",
     "$Root\Projects"
@@ -410,6 +355,7 @@ if ($eff.Kompas)  { $dirs += "$Root\Tools\kompas-mcp" }
 if ($eff.Hybrid)  { $dirs += "$Root\Tools\hybrid-pipe" }
 if ($eff.Soundpad) { $dirs += "$Root\Tools\soundpad-tool" }
 if ($eff.PCVoice) { $dirs += "$Root\Tools\pc-voice-control" }
+if ($eff.Colab)   { $dirs += "$Root\Tools\colab-mcp" }
 foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 Ok "Папки готовы"
 
@@ -421,20 +367,6 @@ foreach ($f in 'Start-AI.bat', 'Stop-AI.bat', 'Refresh-Models.bat') {
 }
 Copy-Item -LiteralPath "$FilesDir\Router\sync-models.ps1" -Destination "$Root\Router\sync-models.ps1" -Force
 Ok "$Root\Router\sync-models.ps1"
-
-# SearXNG: не затираем существующий секретный ключ
-$searxSrc = "$FilesDir\Open-WebUI\searxng\settings.yml"
-$searxDst = "$Root\Open-WebUI\searxng\settings.yml"
-if (-not (Test-Path $searxDst)) {
-    $bytes = New-Object byte[] 16
-    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-    $secret = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-    $text = [System.IO.File]::ReadAllText($searxSrc).Replace('CHANGE_ME_RANDOM_SECRET', $secret)
-    [System.IO.File]::WriteAllText($searxDst, $text, (New-Object System.Text.UTF8Encoding($false)))
-    Ok "$searxDst (создан случайный secret_key)"
-} else {
-    Ok "$searxDst уже есть - оставляю как есть"
-}
 
 if ($eff.Build) {
     New-Item -ItemType Directory -Force -Path "$Root\Tools\build-mcp" | Out-Null
@@ -749,9 +681,188 @@ if (Test-Path "$Root\Engines\Basalt\bin\basalt.exe") {
     }
 }
 
+# ---------------------------------------------------------------- 4a. Goose Desktop 1.64.0
+Step "Goose Desktop 1.64.0 (нативное приложение, без Docker)"
+$gooseDir = Join-Path $env:LOCALAPPDATA 'Programs\Goose'
+$gooseExe = Join-Path $gooseDir 'Goose.exe'
+$gooseSrc = Join-Path $FilesDir 'Goose'
+$voiceDir = Join-Path $Root 'goose-voice'
+try {
+    $gooseVer = ''
+    if (Test-Path -LiteralPath $gooseExe) { $gooseVer = (Get-Item -LiteralPath $gooseExe).VersionInfo.ProductVersion }
+    if ($gooseVer -and $gooseVer.StartsWith('1.64.0')) {
+        Ok "Goose Desktop 1.64.0 уже установлен: $gooseDir"
+    } elseif ($SkipDownloads) {
+        Warn "Goose Desktop 1.64.0 не установлен, а загрузка пропущена (-SkipDownloads)."
+    } else {
+        if ($gooseVer) { Warn "Установлен Goose $gooseVer. Патч рассчитан на 1.64.0, ставлю 1.64.0 поверх." }
+        $zip = Join-Path $dlDir 'Goose-win32-x64-1.64.0.zip'
+        $url = 'https://github.com/aaif-goose/goose/releases/download/v1.64.0/Goose-win32-x64.zip'
+        if (-not ((Test-Path $zip) -and ((Get-Item $zip).Length -gt 200MB))) {
+            Info "Скачиваю официальный Goose Desktop 1.64.0 (около 240 МБ)..."
+            Get-File $url $zip
+        }
+        if (-not (Test-Path $zip)) { throw "не удалось скачать $url" }
+        Get-Process -Name Goose -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        $unpack = Join-Path $dlDir 'goose-1.64.0'
+        if (Test-Path $unpack) { Remove-Item $unpack -Recurse -Force }
+        Expand-Archive -LiteralPath $zip -DestinationPath $unpack -Force
+        $inner = Get-ChildItem -Path $unpack -Filter Goose.exe -Recurse | Select-Object -First 1
+        if (-not $inner) { throw "в архиве Goose нет Goose.exe" }
+        New-Item -ItemType Directory -Force -Path $gooseDir | Out-Null
+        Copy-Item -Path (Join-Path $inner.DirectoryName '*') -Destination $gooseDir -Recurse -Force
+        if (-not (Test-Path -LiteralPath $gooseExe)) { throw "Goose.exe не появился в $gooseDir" }
+        Ok "Goose Desktop 1.64.0 установлен в $gooseDir"
+    }
+} catch {
+    Warn "Не удалось установить Goose Desktop: $($_.Exception.Message)"
+    Warn "Скачайте Goose-win32-x64.zip версии 1.64.0 со страницы https://github.com/aaif-goose/goose/releases/tag/v1.64.0 и распакуйте содержимое в $gooseDir"
+}
+
+# --- голосовой мост goose-voice ---
+try {
+    New-Item -ItemType Directory -Force -Path $voiceDir, "$voiceDir\voices", "$voiceDir\scripts" | Out-Null
+    foreach ($f in 'live_bridge.py', 'server.py', 'requirements.txt') {
+        Copy-Item -LiteralPath "$gooseSrc\goose-voice\$f" -Destination "$voiceDir\$f" -Force
+    }
+    foreach ($f in 'patch_goose_live_voice.js', 'disable_asar_fuse.js') {
+        Copy-Item -LiteralPath "$gooseSrc\scripts\$f" -Destination "$voiceDir\scripts\$f" -Force
+    }
+    Ok "Файлы goose-voice скопированы в $voiceDir"
+
+    $gvPy = "$voiceDir\.venv\Scripts\python.exe"
+    if (-not (Test-Path $gvPy)) { $gvPy = New-PyVenv $voiceDir }
+    & $gvPy -c "import faster_whisper, piper, numpy, sounddevice, mcp" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Info "Ставлю пакеты Python для голосового моста..."
+        Install-PyPackages $gvPy @('-r', "$voiceDir\requirements.txt")
+    }
+    Ok "Python голосового моста: $gvPy"
+
+    $vb = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx"
+    [void](Get-BigFile $vb "$voiceDir\voices" 'ru_RU-dmitri-medium.onnx' 1000000)
+    [void](Get-BigFile "$vb.json" "$voiceDir\voices" 'ru_RU-dmitri-medium.onnx.json' 100)
+
+    # Мост читает модель Whisper только из локального кэша, поэтому скачиваем её заранее.
+    Info "Проверяю модель распознавания речи Whisper small..."
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        & $gvPy -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8'); print('whisper ok')" 2>&1 | ForEach-Object { Info "$_" }
+    } catch { Warn "Не удалось скачать Whisper small: $($_.Exception.Message)" }
+    $ErrorActionPreference = $prevEap
+} catch {
+    Warn "Не удалось настроить goose-voice: $($_.Exception.Message)"
+}
+
+# --- патч интерфейса: Live Voice, автозапуск llama-swap, кнопка «Выгрузить LLM» ---
+$node = Get-Command node.exe -ErrorAction SilentlyContinue
+if (-not $node -and (Test-Path "$env:ProgramFiles\nodejs\node.exe")) { $node = Get-Item "$env:ProgramFiles\nodejs\node.exe" }
+if (-not (Test-Path -LiteralPath $gooseExe)) {
+    Warn "Goose.exe не найден, патч интерфейса пропущен."
+} elseif (-not $node) {
+    Warn "Node.js не найден, а без него нельзя применить патч Goose. Поставьте Node.js (winget install -e --id OpenJS.NodeJS.LTS) и запустите установщик ещё раз."
+} else {
+    $nodePath = if ($node.Source) { $node.Source } else { $node.FullName }
+    $asar = Join-Path $gooseDir 'resources\app.asar'
+    $already = $false
+    if (Test-Path -LiteralPath $asar) {
+        $txt = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($asar))
+        $already = $txt.Contains('goose-unload-llm-btn')
+    }
+    if ($already) {
+        Ok "Интерфейс Goose уже пропатчен"
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { & $nodePath "$voiceDir\scripts\disable_asar_fuse.js" 2>&1 | ForEach-Object { Info "$_" } } catch { }
+        $ErrorActionPreference = $prevEap
+    } else {
+        Get-Process -Name Goose -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try {
+            $env:GOOSE_DIR = $gooseDir
+            & $nodePath "$voiceDir\scripts\patch_goose_live_voice.js" 2>&1 | ForEach-Object { Info "$_" }
+            $code = $LASTEXITCODE
+        } catch { $code = 1; Warn $_.Exception.Message }
+        finally { Remove-Item Env:\GOOSE_DIR -ErrorAction SilentlyContinue }
+        $ErrorActionPreference = $prevEap
+        $txt = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($asar))
+        if ($code -eq 0 -and $txt.Contains('goose-unload-llm-btn')) { Ok "Патч Goose применён: Live Voice, автозапуск llama-swap, кнопка «Выгрузить LLM»" }
+        else { Warn "Патч Goose не применился. Он рассчитан на официальный Goose Desktop 1.64.0. Подробности выше." }
+    }
+    if ($Root -ne 'C:\AI') {
+        Warn "Патч запускает голосовой мост из C:\AI\goose-voice. Папка установки $Root отличается от C:\AI, поэтому автозапуск моста из Goose работать не будет."
+    }
+}
+
+# --- офлайн-документация context ---
+try {
+    $ctxDir = Join-Path $Root 'neuledge-context'
+    New-Item -ItemType Directory -Force -Path $ctxDir | Out-Null
+    Copy-Item -LiteralPath "$gooseSrc\neuledge-context\mcp-wrapper.mjs" -Destination "$ctxDir\mcp-wrapper.mjs" -Force
+    if (Test-Path "$ctxDir\node_modules\@neuledge\context\dist\cli.js") {
+        Ok "Офлайн-документация context уже установлена"
+    } elseif ($node -and -not $SkipDownloads) {
+        $npm = Join-Path (Split-Path -Parent $(if ($node.Source) { $node.Source } else { $node.FullName })) 'npm.cmd'
+        if (-not (Test-Path $npm)) { $npm = 'npm.cmd' }
+        Push-Location $ctxDir
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try {
+            if (-not (Test-Path 'package.json')) { & $npm init -y 2>&1 | Out-Null }
+            & $npm install '@neuledge/context' 2>&1 | ForEach-Object { Info "$_" }
+        } finally { Pop-Location; $ErrorActionPreference = $prevEap }
+        if (Test-Path "$ctxDir\node_modules\@neuledge\context\dist\cli.js") { Ok "Офлайн-документация context установлена в $ctxDir" }
+        else { Warn "Не удалось поставить @neuledge/context. Позже: cd $ctxDir; npm install @neuledge/context" }
+    } else {
+        Warn "context не установлен: нужен Node.js. Расширение context можно выключить в настройках Goose."
+    }
+} catch {
+    Warn "Не удалось установить context: $($_.Exception.Message)"
+}
+
+# --- скиллы, правила и конфиг Goose ---
+try {
+    $skillsDst = Join-Path $env:USERPROFILE '.agents\skills'
+    New-Item -ItemType Directory -Force -Path $skillsDst | Out-Null
+    Copy-Item -Path "$gooseSrc\skills\*" -Destination $skillsDst -Recurse -Force
+    Ok "Скиллы скопированы в $skillsDst"
+
+    foreach ($d in "$Root\goose-workspace", "$Root\goose-workspace\screenshots", "$Root\goose-workspace\.learnings", "$Root\goose-workspace\_skills-staging") {
+        New-Item -ItemType Directory -Force -Path $d | Out-Null
+    }
+
+    $gcfg = Join-Path $env:APPDATA 'Block\goose\config'
+    New-Item -ItemType Directory -Force -Path $gcfg, "$gcfg\custom_providers" | Out-Null
+    Copy-Item -LiteralPath "$gooseSrc\config\custom_llama_swap.json" -Destination "$gcfg\custom_providers\custom_llama_swap.json" -Force
+    Ok "$gcfg\custom_providers\custom_llama_swap.json"
+
+    $hintsDst = Join-Path $gcfg '.goosehints'
+    if (-not (Test-Path -LiteralPath $hintsDst)) {
+        Copy-Item -LiteralPath "$gooseSrc\config\.goosehints" -Destination $hintsDst -Force
+        Ok "$hintsDst"
+    } else {
+        Ok "$hintsDst уже есть, оставляю как есть"
+    }
+
+    $cfgDst = Join-Path $gcfg 'config.yaml'
+    $example = "$gooseSrc\config\config.yaml.example"
+    if (-not (Test-Path -LiteralPath $cfgDst)) {
+        Copy-Item -LiteralPath $example -Destination $cfgDst -Force
+        Ok "$cfgDst"
+    } else {
+        Copy-Item -LiteralPath $example -Destination (Join-Path $gcfg 'config.yaml.example') -Force
+        Ok "$cfgDst уже есть, не трогаю. Пример с русскими пояснениями: $gcfg\config.yaml.example"
+    }
+
+    # Локальному llama-swap ключ не нужен, но провайдер требует непустую строку.
+    if (-not [Environment]::GetEnvironmentVariable('CUSTOM_LLAMA_SWAP_API_KEY', 'User')) {
+        [Environment]::SetEnvironmentVariable('CUSTOM_LLAMA_SWAP_API_KEY', 'local', 'User')
+    }
+} catch {
+    Warn "Не удалось разложить настройки Goose: $($_.Exception.Message)"
+}
+
 # ---------------------------------------------------------------- 5. Модуль 1: Build Tools
 if ($sel.Build -or ($prev.Build -and -not (Test-Path "$Root\Tools\build-mcp\server.py"))) {
-    Step "Модуль 1 - Build Tools: сервер инструментов для Open WebUI (порт 8086)"
+    Step "Модуль 1 - Build Tools: сервер инструментов (порт 8086)"
     try {
         $venvPy = New-PyVenv "$Root\Tools\build-mcp"
         Install-PyPackages $venvPy @('-r', "$Root\Tools\build-mcp\requirements.txt")
@@ -1004,7 +1115,7 @@ if ($sel.Kompas -or $prev.Kompas) {
 # ---------------------------------------------------------------- 9a. Модуль 6: гибридный Pipe (облако + локальная модель)
 if ($sel.Hybrid -or $prev.Hybrid) {
     $hd = "$Root\Tools\hybrid-pipe"
-    if ($sel.Hybrid) { Step "Модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI)" }
+    if ($sel.Hybrid) { Step "Модуль 6 - Гибрид: облако + локальная модель" }
     else { Step "Модуль 6 - Гибрид: облако + локальная модель: уже установлен, обновляю файлы" }
     try {
         New-Item -ItemType Directory -Force -Path $hd | Out-Null
@@ -1014,8 +1125,7 @@ if ($sel.Hybrid -or $prev.Hybrid) {
             Copy-Item -LiteralPath $src -Destination (Join-Path $hd $f) -Force
         }
         Ok "Скопировано в $hd"
-        Info "Pipe регистрируется в Open WebUI автоматически при запуске Start-AI.bat."
-        Info "Облачный ключ задаётся в Open WebUI: Панель администратора -> Функции -> Valves."
+        Info "Этот модуль был сделан для Open WebUI. Файлы копируются, но в Goose он не подключается."
     } catch {
         Warn "Не удалось установить гибридный Pipe: $($_.Exception.Message)"
     }
@@ -1145,6 +1255,42 @@ if ($sel.PCVoice -or $prev.PCVoice) {
     }
 }
 
+# ---------------------------------------------------------------- 9d. Модуль 9: Google Colab (colab-mcp, порт 8091)
+if ($sel.Colab -or $prev.Colab) {
+    $cd = "$Root\Tools\colab-mcp"
+    if ($sel.Colab) { Step "Модуль 9 - Google Colab (colab-mcp, порт 8091)" }
+    else { Step "Модуль 9 - Google Colab (colab-mcp): уже установлен, обновляю файлы запуска" }
+    try {
+        New-Item -ItemType Directory -Force -Path $cd | Out-Null
+        foreach ($f in 'http_server.py', 'Start-Colab-MCP.bat', 'Stop-Colab-MCP.bat') {
+            $src = Join-Path $FilesDir "Tools\colab-mcp\$f"
+            if (-not (Test-Path -LiteralPath $src)) { throw "в репозитории нет files\Tools\colab-mcp\$f" }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $cd $f) -Force
+        }
+        if ($sel.Colab -and -not (Test-Path "$cd\src\pyproject.toml")) {
+            if ($SkipDownloads) { throw "colab-mcp не скачан, а загрузка пропущена (-SkipDownloads)" }
+            $zip = Join-Path $dlDir 'colab-mcp-main.zip'
+            Get-File 'https://github.com/googlecolab/colab-mcp/archive/refs/heads/main.zip' $zip
+            Expand-To $zip "$cd\src"
+            if (-not (Test-Path "$cd\src\pyproject.toml")) { throw "pyproject.toml не найден после распаковки colab-mcp" }
+            Ok "colab-mcp (googlecolab/colab-mcp) скачан в $cd\src"
+        }
+        if ((Test-Path "$cd\src\pyproject.toml") -and -not (Test-Path "$cd\.venv\Scripts\python.exe")) {
+            # colab-mcp требует Python 3.13
+            $uv = Get-Uv
+            Info "Создаю .venv на Python 3.13 (через uv)..."
+            [void](Invoke-Native $uv @('venv', '--python', '3.13', (Join-Path $cd '.venv')))
+            if (-not (Test-Path "$cd\.venv\Scripts\python.exe")) { throw "не удалось создать $cd\.venv" }
+        }
+        if (Test-Path "$cd\.venv\Scripts\python.exe") {
+            Install-PyPackages "$cd\.venv\Scripts\python.exe" @("$cd\src")
+            Ok "Google Colab MCP готов. Start-AI.bat запускает его сам на http://127.0.0.1:8091/mcp"
+        }
+    } catch {
+        Warn "Не удалось установить Google Colab MCP: $($_.Exception.Message)"
+    }
+}
+
 # пересчитываем, что реально установлено (могло не установиться из-за ошибки)
 $eff.Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
 $eff.Browser = ($eff.Build -and (Test-Path "$Root\Tools\build-mcp\.browser-media"))
@@ -1154,150 +1300,22 @@ $eff.Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and
 $eff.Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
 $eff.Soundpad = (Test-Path "$Root\Tools\soundpad-tool\server.py")
 $eff.PCVoice = ((Test-Path "$Root\Tools\pc-voice-control\server.py") -and (Test-Path "$Root\Tools\pc-voice-control\.venv\Scripts\python.exe"))
+$eff.Colab   = ((Test-Path "$Root\Tools\colab-mcp\http_server.py") -and (Test-Path "$Root\Tools\colab-mcp\.venv\Scripts\python.exe"))
 
-# ---------------------------------------------------------------- 10. Автонастройка Open WebUI (docker-compose.yml)
-Step "Автонастройка Open WebUI (Open-WebUI\docker-compose.yml)"
-
-function ConvertTo-YamlSingleQuoted([string]$s) {
-    $oneLine = ($s -replace "\r", '' -replace "\n", '')
-    return "'" + ($oneLine -replace "'", "''") + "'"
-}
-
-$envLines = New-Object System.Collections.ArrayList
-# формат "ключ: значение" (а не "- KEY=value"): в списочном формате docker compose оставляет кавычки внутри значения
-function Add-Env([string]$Name, [string]$Value) { [void]$envLines.Add("      " + $Name + ": " + $Value) }
-
-Add-Env 'ENABLE_OLLAMA_API' 'false'
-Add-Env 'ENABLE_OPENAI_API' 'true'
-Add-Env 'OPENAI_API_BASE_URLS' 'http://host.docker.internal:8085/v1'
-Add-Env 'OPENAI_API_KEYS' 'local'
-Add-Env 'ENABLE_WEB_SEARCH' 'true'
-Add-Env 'WEB_SEARCH_ENGINE' 'searxng'
-Add-Env 'SEARXNG_QUERY_URL' 'http://searxng:8080/search'
-Add-Env 'WEB_SEARCH_RESULT_COUNT' '5'
-Add-Env 'WEB_SEARCH_CONCURRENT_REQUESTS' '5'
-
-$toolList = @()
-if ($eff.Build) {
-    $toolList += '{"type":"openapi","url":"http://host.docker.internal:8086","path":"openapi.json","auth_type":"none","key":"","config":{"enable":true,"access_grants":[{"principal_type":"user","principal_id":"*","permission":"read"}]},"info":{"id":"windows-build","name":"Windows Build"}}'
-}
-if ($eff.Kompas) {
-    # mcpo запущен с --api-key local, поэтому вызовы инструментов требуют ключ (Bearer local).
-    # Выключен по умолчанию (enable:false): 80+ схем инструментов не должны тратить контекст в обычных чатах.
-    $toolList += '{"type":"openapi","url":"http://host.docker.internal:8088","path":"openapi.json","auth_type":"bearer","key":"local","config":{"enable":false,"access_grants":[{"principal_type":"user","principal_id":"*","permission":"read"}]},"info":{"id":"kompas-3d","name":"KOMPAS-3D MCP"}}'
-}
-if ($toolList.Count -gt 0) {
-    $toolConn = '[' + ($toolList -join ',') + ']'
-    # $$ - экранирование для docker compose (иначе он попытается подставить переменную)
-    Add-Env 'TOOL_SERVER_CONNECTIONS' ((ConvertTo-YamlSingleQuoted $toolConn) -replace '\$', '$$$$')
-}
-if ($eff.Voice) {
-    Add-Env 'AUDIO_STT_ENGINE' 'openai'
-    Add-Env 'AUDIO_STT_OPENAI_API_BASE_URL' 'http://host.docker.internal:8087/v1'
-    Add-Env 'AUDIO_STT_OPENAI_API_KEY' 'local'
-    Add-Env 'AUDIO_STT_MODEL' 'whisper-1'
-    Add-Env 'AUDIO_TTS_ENGINE' 'openai'
-    Add-Env 'AUDIO_TTS_OPENAI_API_BASE_URL' 'http://host.docker.internal:8087/v1'
-    Add-Env 'AUDIO_TTS_OPENAI_API_KEY' 'local'
-    Add-Env 'AUDIO_TTS_MODEL' 'tts-1'
-    Add-Env 'AUDIO_TTS_VOICE' 'dmitri'
-}
-if ($eff.Comfy) {
-    $wfPath = "$FilesDir\Tools\ComfyUI\flux1-schnell-openwebui-workflow.json"
-    $wfObj = Get-Content -LiteralPath $wfPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $wfJson = $wfObj | ConvertTo-Json -Depth 20 -Compress
-    $nodesJson = '[{"type":"prompt","key":"text","node_ids":["6"]},{"type":"model","key":"ckpt_name","node_ids":["4"]},{"type":"width","key":"width","node_ids":["5"]},{"type":"height","key":"height","node_ids":["5"]},{"type":"steps","key":"steps","node_ids":["3"]},{"type":"seed","key":"seed","node_ids":["3"]}]'
-    Add-Env 'ENABLE_IMAGE_GENERATION' 'true'
-    Add-Env 'IMAGE_GENERATION_ENGINE' 'comfyui'
-    Add-Env 'COMFYUI_BASE_URL' 'http://host.docker.internal:8188'
-    Add-Env 'IMAGE_GENERATION_MODEL' 'flux1-schnell-fp8.safetensors'
-    Add-Env 'IMAGE_SIZE' '1024x1024'
-    Add-Env 'IMAGE_STEPS' '4'
-    Add-Env 'COMFYUI_WORKFLOW' ((ConvertTo-YamlSingleQuoted $wfJson) -replace '\$', '$$$$')
-    Add-Env 'COMFYUI_WORKFLOW_NODES' ((ConvertTo-YamlSingleQuoted $nodesJson) -replace '\$', '$$$$')
-}
-
-$composeLines = @(
-    '# Создан автоматически установщиком install.ps1. При повторном запуске установщика файл',
-    '# пересоздаётся (предыдущая версия сохраняется рядом как docker-compose.yml.bak).',
-    'services:',
-    '  searxng:',
-    '    image: docker.io/searxng/searxng:latest',
-    '    container_name: searxng',
-    '    restart: unless-stopped',
-    '    ports:',
-    '      - "127.0.0.1:8080:8080"',
-    '    volumes:',
-    '      - ./searxng:/etc/searxng:rw',
-    '',
-    '  open-webui:',
-    '    image: ghcr.io/open-webui/open-webui:main',
-    '    container_name: open-webui',
-    '    restart: unless-stopped',
-    '    ports:',
-    '      - "3000:8080"',
-    '    extra_hosts:',
-    '      - "host.docker.internal:host-gateway"',
-    '    environment:'
-) + @($envLines) + @(
-    '    volumes:',
-    '      - open-webui:/app/backend/data',
-    '',
-    'volumes:',
-    '  open-webui:',
-    '    name: local-ai_open-webui',
-    ''
-)
-$compose = ($composeLines -join [char]10)
-
-$composeDst = "$Root\Open-WebUI\docker-compose.yml"
-$composeChanged = $true
-if (Test-Path $composeDst) {
-    $oldCompose = [System.IO.File]::ReadAllText($composeDst) -replace "\r\n", "\n"
-    if ($oldCompose -eq $compose) { $composeChanged = $false }
-    else { Copy-Item $composeDst "$composeDst.bak" -Force }
-}
-if ($composeChanged) {
-    [System.IO.File]::WriteAllText($composeDst, $compose, (New-Object System.Text.UTF8Encoding($false)))
-    Ok "$composeDst записан"
-} else {
-    Ok "$composeDst уже актуален"
-}
-
-# Был ли Open WebUI уже запущен/настроен раньше? Тогда настройки хранятся в его базе,
-# и переменные окружения применяются только к тем настройкам, которых там ещё нет.
-$owuiExisted = $false
-$dockerExe = "$Root\Docker\resources\bin\docker.exe"
-if (-not (Test-Path $dockerExe)) { $dc = Get-Command docker -ErrorAction SilentlyContinue; if ($dc) { $dockerExe = $dc.Source } else { $dockerExe = $null } }
-if ($dockerExe) {
-    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try {
-        $vols = & $dockerExe volume ls --format '{{.Name}}' 2>$null
-        if ($LASTEXITCODE -eq 0 -and ($vols -contains 'local-ai_open-webui')) { $owuiExisted = $true }
-        if ($composeChanged -and $owuiExisted) {
-            $running = & $dockerExe ps --format '{{.Names}}' 2>$null
-            if ($running -contains 'open-webui') {
-                Info "Пересоздаю контейнер Open WebUI с новыми настройками..."
-                Push-Location "$Root\Open-WebUI"
-                try { & $dockerExe compose up -d 2>&1 | ForEach-Object { Info "$_" } } finally { Pop-Location }
+# Если поставлен Google Colab, включаем его расширение в config.yaml Goose.
+if ($eff.Colab) {
+    $cfgDst = Join-Path $env:APPDATA 'Block\goose\config\config.yaml'
+    if (Test-Path -LiteralPath $cfgDst) {
+        try {
+            $cfgText = [System.IO.File]::ReadAllText($cfgDst)
+            $rx = [regex]'(?m)^(\s*colab-mcp:\s*\r?\n\s*enabled:\s*)false'
+            if ($rx.IsMatch($cfgText)) {
+                Copy-Item -LiteralPath $cfgDst -Destination "$cfgDst.bak-colab" -Force
+                [System.IO.File]::WriteAllText($cfgDst, $rx.Replace($cfgText, '${1}true', 1), (New-Object System.Text.UTF8Encoding($false)))
+                Ok "Расширение Google Colab включено в $cfgDst"
             }
-        }
-    } catch { }
-    $ErrorActionPreference = $prevEap
-}
-
-
-# Гибридный Pipe: если файл модуля есть, записываем его в таблицу function базы Open WebUI.
-if ($eff.Hybrid -and (Test-Path "$Root\Tools\hybrid-pipe\Register-HybridPipe.ps1")) {
-    Step "Регистрирую гибридный Pipe в Open WebUI"
-    try { & "$Root\Tools\hybrid-pipe\Register-HybridPipe.ps1" -Root $Root } catch { Warn "Регистрация гибридного Pipe: $($_.Exception.Message)" }
-}
-
-# Soundpad: если модуль есть и Open WebUI уже работает, добавляем подключение "Soundpad" в его базу.
-# Если Open WebUI не запущен, это сделает Start-AI.bat.
-if ($eff.Soundpad -and (Test-Path "$Root\Tools\soundpad-tool\Register-SoundpadTool.ps1")) {
-    Step "Регистрирую «Голосовой бот (Discord / VB-Cable / Soundpad)» в Open WebUI"
-    try { & "$Root\Tools\soundpad-tool\Register-SoundpadTool.ps1" -Root $Root -RestartOpenWebUI } catch { Warn "Регистрация Soundpad: $($_.Exception.Message)" }
+        } catch { Warn "Не удалось включить расширение Google Colab: $($_.Exception.Message)" }
+    }
 }
 
 # ---------------------------------------------------------------- 11. Конфиг моделей
@@ -1387,45 +1405,26 @@ Write-Host " Установка завершена." -ForegroundColor Green
 Write-Host "==================================================" -ForegroundColor Green
 Write-Host ""
 Write-Host "Установленные модули:" -ForegroundColor Cyan
-Write-Host "  База: Open WebUI + SearXNG, llama-swap, Basalt, llama-server"
+Write-Host "  База: Goose Desktop 1.64.0, llama-swap, Basalt, llama-server, голосовой мост"
 if ($eff.Build)   { Write-Host "  1. Build Tools (порт 8086)" }
 if ($eff.Browser) { Write-Host "  2. Браузер и медиа (Playwright, ffmpeg, yt-dlp, faster-whisper)" }
 if ($eff.Voice)   { Write-Host "  3. Локальный голос (порт 8087)" }
 if ($eff.Comfy)   { Write-Host "  4. ComfyUI + Flux.1 Schnell (порт 8188)" }
 if ($eff.Kompas)  { Write-Host "  5. КОМПАС-3D (kompas-mcp, экспериментально, порт 8088)" }
-if ($eff.Hybrid)  { Write-Host "  6. Гибрид: облако + локальная модель (Pipe в Open WebUI)" }
+if ($eff.Hybrid)  { Write-Host "  6. Гибрид: облако + локальная модель (файлы скопированы, в Goose не подключается)" }
 if ($eff.Soundpad) { Write-Host "  7. Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089)" }
 if ($eff.PCVoice) { Write-Host "  8. Голосовое управление ПК (pc-voice-control, порт 8090)" }
-Write-Host ""
-Write-Host "Автонастройка Open WebUI (через docker-compose.yml):" -ForegroundColor Cyan
-Write-Host "  [авто] Подключение к моделям: http://host.docker.internal:8085/v1, ключ local; Ollama выключена"
-Write-Host "  [авто] Поиск в интернете через SearXNG"
-if ($eff.Build) { Write-Host "  [авто] Коннектор инструментов Windows Build: http://host.docker.internal:8086" }
-if ($eff.Voice) { Write-Host "  [авто] Голос: распознавание и озвучка через http://host.docker.internal:8087/v1 (голос dmitri)" }
-if ($eff.Comfy) { Write-Host "  [авто] Картинки: ComfyUI http://host.docker.internal:8188, Flux.1 Schnell, 1024x1024, 4 шага, workflow и ID узлов" }
-if ($eff.Kompas) { Write-Host "  [авто] КОМПАС-3D MCP: http://host.docker.internal:8088, ключ local (Bearer). Коннектор добавлен выключенным - включайте его только в CAD-чатах" }
-if ($eff.Hybrid) { Write-Host "  [авто] Гибридный Pipe добавляется в Функции Open WebUI при запуске Start-AI.bat. Облачный ключ: Панель администратора -> Функции -> Valves" }
-if ($eff.Soundpad) { Write-Host "  [авто] Голосовой бот (Discord / VB-Cable / Soundpad): инструмент http://host.docker.internal:8089 (ключ local, подключение выключено, включайте в нужном чате) и Pipe soundpad_voice_bot в списке моделей" }
-if ($owuiExisted) {
-    Write-Host ""
-    Warn "Open WebUI уже запускался на этом компьютере раньше, поэтому часть настроек могла сохраниться в его базе."
-    Warn "Если что-то из списка выше не появилось, проверьте вручную (README, раздел «Автонастройка Open WebUI»):"
-    Warn "  Подключения: URL http://host.docker.internal:8085/v1, ключ local; Ollama API выключить."
-    if ($eff.Build) { Warn "  Интеграции -> Коннекторы: OpenAPI, URL http://host.docker.internal:8086, вход «Нет»." }
-    if ($eff.Voice) { Warn "  Аудио: STT и TTS - движок OpenAI, URL http://host.docker.internal:8087/v1, ключ local, модели whisper-1 и tts-1, голос dmitri." }
-    if ($eff.Comfy) { Warn "  Изображения: включить генерацию; подключение ComfyUI http://host.docker.internal:8188; workflow $Root\Tools\ComfyUI\flux1-schnell-openwebui-workflow.json; узлы 6/4/5/5/3/3." }
-} else {
-    Write-Host "  При первом запуске эти настройки применятся сами. Останется только создать учётную запись администратора."
-}
+if ($eff.Colab)   { Write-Host "  9. Google Colab (colab-mcp, порт 8091)" }
 Write-Host ""
 Write-Host "Что дальше:"
 Write-Host "  1. Если модели ещё нет, скачайте её, например:"
 Write-Host "     powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Model qwen4 -Root `"$Root`""
 Write-Host "     (список моделей: .\scripts\download-model.ps1 -List)"
-Write-Host "  2. Запустите $Root\Start-AI.bat - откроется чат http://localhost:3000"
+Write-Host "  2. Запустите $Root\Start-AI.bat - откроется Goose Desktop, модель берётся через llama-swap на порту 8085"
 if ($eff.Comfy) { Write-Host "  3. Для картинок запустите $Root\Tools\ComfyUI\Start-ComfyUI.bat" }
 if ($eff.Kompas) { Write-Host "  Для КОМПАС-3D запустите $Root\Tools\kompas-mcp\Start-Kompas-MCP.bat" }
 if ($eff.Soundpad) { Write-Host "  Голосовой бот (Discord / VB-Cable / Soundpad): запустите $Root\Tools\soundpad-tool\Start-Voice-Bot.bat" }
 if ($eff.PCVoice) { Write-Host "  Голосовое управление ПК: запустите $Root\Tools\pc-voice-control\Start-PC-Voice-Control.bat" }
+if ($eff.Colab) { Write-Host "  Google Colab: сервер запускается вместе со Start-AI.bat, отдельно - $Root\Tools\colab-mcp\Start-Colab-MCP.bat" }
 Write-Host "  Чтобы позже добавить модуль, запустите Install.bat ещё раз (или .\install.ps1 -WithComfyUI)"
 Write-Host "  Проекты, сайты, документы и .exe, созданные моделью, будут лежать в $Root\Projects"

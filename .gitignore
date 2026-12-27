@@ -19,3 +19,4 @@ Desktop.ini
 *.onnx
 install-modules.json
 Tools/_downloads/
+*.asar

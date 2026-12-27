@@ -185,4 +185,4 @@ if (Test-Path $sync) {
 } else {
     Write-Host "Не найден $sync - запустите Refresh-Models.bat после установки." -ForegroundColor Yellow
 }
-Write-Host "Если llama-swap уже запущен, новая модель появится в списке моделей Open WebUI (обновите страницу)."
+Write-Host "Если llama-swap уже запущен, новая модель появится в списке моделей llama-swap (http://localhost:8085/ui/) и в Goose."

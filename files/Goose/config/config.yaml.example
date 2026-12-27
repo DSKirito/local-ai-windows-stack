@@ -1,0 +1,203 @@
+# Пример конфига Goose Desktop 1.64.0 для локальной сборки.
+# Куда класть: %APPDATA%\Block\goose\config\config.yaml
+# Установщик кладёт этот файл сам, если своего config.yaml ещё нет.
+# Если конфиг уже есть, он не затирается, а этот пример сохраняется рядом как config.yaml.example.
+# Перед ручной заменой скопируйте свой текущий config.yaml в config.yaml.bak.
+# Пути Windows пишите в одинарных кавычках.
+#
+# Внутренние ключи (name, type, cmd) менять нельзя: по ним Goose находит расширения.
+# По-русски подписаны display_name и description, их видно в списке расширений.
+
+GOOSE_TOOL_DEFERRAL: lookup
+GOOSE_DISABLE_KEYRING: true
+GOOSE_TELEMETRY_ENABLED: false
+
+# Локальная модель через llama-swap (OpenAI-совместимый API на 127.0.0.1:8085).
+# Провайдер описан в custom_providers\custom_llama_swap.json.
+# Имя модели должно совпадать с именем в C:\AI\Router\config.yaml (его собирает sync-models.ps1).
+active_provider: custom_llama_swap
+providers:
+  custom_llama_swap:
+    enabled: true
+    model: Qwen4-35B-A3B-Uncensored-NVFP4
+    configured: true
+
+extensions:
+  # Разработчик: читает и правит файлы, выполняет команды в терминале.
+  developer:
+    enabled: true
+    type: platform
+    name: developer
+    description: 'Разработчик: читает и правит файлы, выполняет команды в терминале.'
+    display_name: Разработчик
+    bundled: true
+  # Управление компьютером: окна, экран, клавиатура и мышь, запуск программ.
+  computercontroller:
+    enabled: true
+    type: builtin
+    name: computercontroller
+    description: 'Управление компьютером: окна, снимки экрана, клавиатура, мышь и запуск программ.'
+    display_name: Управление компьютером
+    timeout: 300
+    bundled: true
+  # Расписание: запускает сохранённые задачи (рецепты) по времени.
+  scheduler:
+    enabled: true
+    type: platform
+    name: scheduler
+    description: 'Расписание: запускает сохранённые задачи по времени.'
+    display_name: Расписание
+    bundled: true
+  # Управление расширениями: включает и выключает расширения прямо из чата.
+  extensionmanager:
+    enabled: true
+    type: platform
+    name: Extension Manager
+    description: 'Управление расширениями: найти, включить или выключить расширение из чата.'
+    display_name: Управление расширениями
+    bundled: true
+  # Подагенты: подгружает знания и поручает части работы отдельным агентам.
+  summon:
+    enabled: true
+    type: platform
+    name: summon
+    description: 'Подагенты: подгружает знания и поручает часть работы отдельному агенту.'
+    display_name: Подагенты
+    bundled: true
+  # Анализ кода: обзор папок, структура файлов, граф вызовов.
+  analyze:
+    enabled: true
+    type: platform
+    name: analyze
+    description: 'Анализ кода: обзор папок, структура файлов и граф вызовов.'
+    display_name: Анализ кода
+    bundled: true
+  # Приложения: небольшие окна на HTML/CSS/JavaScript, которые Goose собирает по просьбе.
+  apps:
+    enabled: true
+    type: platform
+    name: apps
+    description: 'Приложения: небольшие окна на HTML, CSS и JavaScript, которые Goose собирает по просьбе.'
+    display_name: Приложения
+    bundled: true
+  # Постоянная памятка: текст, который добавляется к каждому сообщению.
+  tom:
+    enabled: true
+    type: platform
+    name: tom
+    description: 'Постоянная памятка: текст, который добавляется к каждому сообщению.'
+    display_name: Постоянная памятка
+    bundled: true
+  # Память: запоминает факты между чатами.
+  memory:
+    enabled: true
+    type: builtin
+    name: memory
+    description: 'Память: запоминает факты и договорённости между чатами.'
+    display_name: Память
+    timeout: 300
+    bundled: true
+
+  # Локальный голос: распознавание речи faster-whisper и озвучка Piper, без ключей.
+  goose-voice:
+    enabled: true
+    type: stdio
+    name: goose-voice
+    description: 'Локальный голос: распознавание речи (faster-whisper) и русская озвучка (Piper), без ключей.'
+    display_name: Локальный голос
+    cmd: 'C:\AI\goose-voice\.venv\Scripts\python.exe'
+    args:
+      - 'C:\AI\goose-voice\server.py'
+    envs:
+      HF_HUB_DISABLE_SYMLINKS_WARNING: '1'
+    env_keys: []
+    timeout: 300
+    bundled: false
+    available_tools: []
+
+  # Офлайн-документация библиотек (@neuledge/context) через обёртку,
+  # которая чинит рукопожатие с Goose 1.64 (server/discover).
+  context:
+    enabled: true
+    type: stdio
+    name: context
+    description: 'Офлайн-документация библиотек: локальный справочник без ключей.'
+    display_name: Офлайн-документация
+    cmd: 'C:\Program Files\nodejs\node.exe'
+    args:
+      - 'C:/AI/neuledge-context/mcp-wrapper.mjs'
+    envs: {}
+    env_keys: []
+    timeout: 300
+    bundled: false
+    available_tools: []
+
+  # Google Colab: работа с блокнотами Colab. Сервер поднимает Start-AI.bat на порту 8091.
+  # Включается, если установлен модуль Google Colab (-WithColabMCP). Иначе оставьте enabled: false.
+  colab-mcp:
+    enabled: false
+    type: streamable_http
+    name: colab-mcp
+    description: 'Google Colab: работа с блокнотами Colab через локальный сервер на 127.0.0.1:8091.'
+    display_name: Google Colab
+    uri: http://127.0.0.1:8091/mcp
+    envs: {}
+    env_keys: []
+    headers: {}
+    timeout: 300
+    bundled: false
+    available_tools: []
+
+  # Список задач: Goose отмечает, что уже сделано. По умолчанию выключен.
+  todo:
+    enabled: false
+    type: platform
+    name: todo
+    description: 'Список задач: Goose ведёт список дел и отмечает выполненное.'
+    display_name: Список задач
+    bundled: true
+  # Пересказ: краткое содержание файлов и папок.
+  summarize:
+    enabled: false
+    type: platform
+    name: summarize
+    description: 'Пересказ: краткое содержание файлов и папок за один запрос.'
+    display_name: Пересказ
+    bundled: true
+  # Режим кода: вызовы расширений через код, экономит контекст.
+  code_execution:
+    enabled: false
+    type: platform
+    name: code_execution
+    description: 'Режим кода: вызовы расширений через код, чтобы тратить меньше контекста.'
+    display_name: Режим кода
+    bundled: true
+  # Прошлые чаты: поиск по истории разговоров.
+  chatrecall:
+    enabled: false
+    type: platform
+    name: chatrecall
+    description: 'Прошлые чаты: поиск по истории разговоров и их краткое содержание.'
+    display_name: Прошлые чаты
+    bundled: true
+  # Графики и интерфейсы: визуализация данных.
+  autovisualiser:
+    enabled: false
+    type: builtin
+    name: autovisualiser
+    description: 'Графики и интерфейсы: визуализация данных прямо в чате.'
+    display_name: Графики и интерфейсы
+    timeout: 300
+    bundled: true
+  # Обучение: встроенные уроки Goose.
+  tutorial:
+    enabled: false
+    type: builtin
+    name: tutorial
+    description: 'Обучение: встроенные уроки и подсказки Goose.'
+    display_name: Обучение
+    timeout: 300
+    bundled: true
+
+GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS: 300
+GOOSE_MAX_TURNS: 1000
