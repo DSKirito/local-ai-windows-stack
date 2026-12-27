@@ -1,5 +1,9 @@
 # Локальный ИИ на Windows
 
+> **Архивная версия (Docker + Open WebUI + SearXNG).** Так эта сборка выглядела раньше — здесь всё оставлено как было, на случай если нужен именно вариант с Open WebUI в браузере и поиском SearXNG. Актуальная версия без Docker (на Goose Desktop 1.64.0) находится в ветке [`main`](https://github.com/DSKirito/local-ai-windows-stack).
+>
+> Скачать именно эту версию: `git clone -b legacy-docker-open-webui https://github.com/DSKirito/local-ai-windows-stack.git` (или **Code → Download ZIP** прямо на этой странице).
+
 Сборка для Windows, которая ставит в папку `C:\AI` локальный чат с нейросетями: Open WebUI и SearXNG в Docker, диспетчер `llama-swap` и два движка, Basalt (модели `.basalt`) и `llama-server` из llama.cpp (модели `.gguf`). Модель выбирается в выпадающем списке прямо в чате, `llama-swap` сам выгружает предыдущую из видеопамяти и запускает нужный движок. Отдельные батники под каждую модель не нужны.
 
 Установка запускается двойным кликом по `Install.bat`, работа начинается с `C:\AI\Start-AI.bat`.
@@ -17,7 +21,7 @@
 
 Установка:
 
-1. Скачайте репозиторий: **Code → Download ZIP** на странице GitHub, либо `git clone https://github.com/DSKirito/local-ai-windows-stack.git`.
+1. Скачайте репозиторий: **Code → Download ZIP** на странице GitHub, либо `git clone -b legacy-docker-open-webui https://github.com/DSKirito/local-ai-windows-stack.git`.
 2. Распакуйте архив в папку без кириллицы и пробелов, не внутри OneDrive. Подойдёт, например, `C:\Temp\local-ai`.
 3. Дважды кликните `Install.bat`. Если появится синее окно SmartScreen, нажмите «Подробнее», затем «Выполнить в любом случае».
 4. В меню выберите набор модулей. Enter означает рекомендуемый набор: база плюс инструменты, браузер и медиа, голос, без ComfyUI.
