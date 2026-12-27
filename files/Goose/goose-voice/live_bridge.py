@@ -620,7 +620,7 @@ def llm_status() -> dict:
         if _status_cache["value"] is not None and time.monotonic() - _status_cache["at"] < _STATUS_TTL:
             return _status_cache["value"]
         procs = _process_ids()
-        servers = procs.get("llama-server.exe", [])
+        servers = procs.get("llama-server.exe", []) + procs.get("basalt.exe", [])
         listening = llm_listening()
         states = _swap_model_states() if listening else None
         # /running tells "starting" from "ready"; without it a live llama-server counts as loaded.
@@ -701,6 +701,44 @@ def _llama_cmd_lines(text: str) -> list[str]:
     return [ln for ln in text.splitlines(keepends=True) if ln.lstrip().startswith("cmd:") and "llama-server" in ln]
 
 
+# Basalt (.basalt models) sets the context with --max-context instead of -c / --ctx-size.
+_BASALT_CTX_RE = re.compile(r"(?<=\s)--max-context(?:\s+|=)(\d+)")
+
+
+def _engine_cmd_lines(text: str) -> list[tuple[str, str]]:
+    """(engine, line) for every model command: "llama" (llama-server) or "basalt" (basalt.exe)."""
+    out = []
+    for ln in text.splitlines(keepends=True):
+        if not ln.lstrip().startswith("cmd:"):
+            continue
+        low = ln.lower()
+        if "llama-server" in low:
+            out.append(("llama", ln))
+        elif "basalt" in low:
+            out.append(("basalt", ln))
+    return out
+
+
+def _basalt_cmd_with_context(line: str, limit: int) -> str:
+    found = list(_BASALT_CTX_RE.finditer(line))
+    if len(found) > 1:
+        raise RuntimeError("several --max-context arguments in the basalt command")
+    if found:
+        m = found[0]
+        sep = "=" if "=" in m.group(0) else " "
+        return line[:m.start()] + f"--max-context{sep}{limit}" + line[m.end():]
+    # No --max-context yet: append it, inside the YAML quotes if the command is quoted.
+    body = line.rstrip("\r\n")
+    eol = line[len(body):]
+    tail = body.rstrip()
+    spaces = body[len(tail):]
+    if len(tail) >= 2 and tail[-1] in "'\"" and tail[-1] == tail.lstrip().split(":", 1)[-1].strip()[:1]:
+        tail = tail[:-1].rstrip() + f" --max-context {limit}" + tail[-1]
+    else:
+        tail = tail + f" --max-context {limit}"
+    return tail + spaces + eol
+
+
 def _cmd_with_context(line: str, limit: int) -> str:
     line = _CTX_EXTRAS_RE.sub("", line)
     if len(_CTX_ARG_RE.findall(line)) != 1:
@@ -723,12 +761,13 @@ def _apply_router_context(limit: int) -> bool:
     """Write the limit into the llama-swap config. Returns True if the file changed."""
     raw = LLAMA_CFG.read_bytes()
     text = raw.decode("utf-8-sig")
-    lines = _llama_cmd_lines(text)
-    if not lines:
-        raise RuntimeError(f"no llama-server models in {LLAMA_CFG}")
+    entries = _engine_cmd_lines(text)
+    if not entries:
+        raise RuntimeError(f"no llama-server or basalt models in {LLAMA_CFG}")
     new = text
-    for line in lines:
-        new = new.replace(line, _cmd_with_context(line, limit))
+    for engine, line in entries:
+        updated = _cmd_with_context(line, limit) if engine == "llama" else _basalt_cmd_with_context(line, limit)
+        new = new.replace(line, updated, 1)
     if new == text:
         return False
     backup = LLAMA_CFG.with_name(LLAMA_CFG.name + ".bak-before-goose-context")
@@ -756,6 +795,53 @@ def _sync_router_context(limit: int) -> bool:
     return True
 
 
+def _custom_provider_path() -> Path | None:
+    override = os.environ.get("GOOSE_CUSTOM_LLAMA_SWAP_JSON")
+    if override:
+        return Path(override)
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        return Path(appdata) / "Block" / "goose" / "config" / "custom_providers" / "custom_llama_swap.json"
+    return None
+
+
+def _update_provider_context(limit: int) -> bool:
+    """Keep context_limit in Goose's custom_llama_swap provider in step with the router."""
+    path = _custom_provider_path()
+    if path is None or not path.exists():
+        return False
+    try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8-sig")
+        data = json.loads(text)
+        models = data.get("models") if isinstance(data, dict) else None
+        if not isinstance(models, list):
+            return False
+        changed = False
+        for model in models:
+            if isinstance(model, dict) and model.get("context_limit") != limit:
+                model["context_limit"] = limit
+                changed = True
+        if not changed:
+            return False
+        indent = 2
+        m = re.search(r"\n([ \t]+)\S", text)
+        if m:
+            indent = m.group(1)
+        nl = "\r\n" if "\r\n" in text else "\n"
+        out = json.dumps(data, ensure_ascii=False, indent=indent).replace("\n", nl)
+        if text.endswith(("\n", "\r\n")):
+            out += nl
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes((b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + out.encode("utf-8"))
+        os.replace(tmp, path)
+        log.info("Provider context_limit set to %d", limit)
+        return True
+    except Exception as e:
+        log.warning("Cannot update %s: %s", path, e)
+        return False
+
+
 def _saved_context() -> int | None:
     with _settings_lock:
         value = _load_settings().get("context_limit")
@@ -768,13 +854,23 @@ def context_state() -> dict:
         "min": MIN_CONTEXT, "max": MAX_CONTEXT, "presets": CONTEXT_PRESETS,
     }
     try:
-        line = _llama_cmd_lines(LLAMA_CFG.read_text(encoding="utf-8-sig"))[0]
-        found = _CTX_ARG_RE.search(line)
-        state["router_limit"] = int(found.group(1)) if found else None
-        info = _read_gguf_info(re.search(r'-m\s+"([^"]+)"', line).group(1))
-        state.update(trained=info["trained"], kv_bytes_per_token=info["kv_bytes_per_token"])
+        engine, line = _engine_cmd_lines(LLAMA_CFG.read_text(encoding="utf-8-sig"))[0]
+        if engine == "llama":
+            found = _CTX_ARG_RE.search(line)
+            state["router_limit"] = int(found.group(1)) if found else None
+            model = re.search(r'-m\s+"([^"]+)"', line)
+            if model:
+                info = _read_gguf_info(model.group(1))
+                state.update(trained=info["trained"], kv_bytes_per_token=info["kv_bytes_per_token"])
+        else:
+            # .basalt has no GGUF header here: trained / KV size stay unknown (null).
+            found = _BASALT_CTX_RE.search(line)
+            state["router_limit"] = int(found.group(1)) if found else None
     except Exception as e:
         log.warning("Cannot read model context info: %s", e)
+    if state["limit"] is None:
+        # Nothing picked in Goose yet: the limit in the router config is the current one.
+        state["limit"] = state["router_limit"]
     return state
 
 
@@ -784,6 +880,7 @@ def select_context(payload) -> dict:
         raise ValueError(f"limit must be an integer between {MIN_CONTEXT} and {MAX_CONTEXT}")
     with _llm_lock:
         changed = _sync_router_context(limit)
+        _update_provider_context(limit)
         with _settings_lock:
             saved = _load_settings()
             saved["context_limit"] = limit
@@ -798,6 +895,7 @@ def ensure_llm() -> dict:
         try:
             with _llm_lock:
                 _sync_router_context(limit)
+                _update_provider_context(limit)
         except Exception as e:
             log.warning("Cannot apply context %d: %s", limit, e)
     if llm_listening():
