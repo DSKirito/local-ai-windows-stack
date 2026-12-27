@@ -7,9 +7,6 @@
   Goose Desktop 1.64.0 с патчем Live Voice, голосовой мост goose-voice, скиллы, aria2
   и файлы Start-AI.bat / Stop-AI.bat / Refresh-Models.bat. Docker и Open WebUI не нужны.
   Дополнительно можно выбрать модули:
-    1. Build Tools  (build-mcp, порт 8086)  - файлы в Projects, сборка .exe, сайты, документы
-    2. Браузер и медиа                     - Playwright/Chromium, ffmpeg, yt-dlp, faster-whisper (включает модуль 1)
-    3. Локальный голос (порт 8087)         - Piper (dmitri, irina) + faster-whisper
     4. ComfyUI + Flux.1 Schnell            - генерация картинок (~20-25 ГБ, рекомендуется 16 ГБ VRAM)
     5. КОМПАС-3D (kompas-mcp, порт 8088)   - экспериментально, выключен по умолчанию, нужен установленный КОМПАС-3D
     6. Гибрид: облако + локальная модель    - старый Pipe, оставлен в репозитории, выключен по умолчанию
@@ -24,7 +21,7 @@
 
   Без параметров установщик показывает меню на русском. Для автоматической установки
   используйте -Preset или флаги модулей (тогда меню не показывается).
-  Скрипт можно запускать повторно, например чтобы позже добавить голос или ComfyUI:
+  Скрипт можно запускать повторно, например чтобы позже добавить ComfyUI:
   уже установленное не скачивается заново, модели и настройки не удаляются, а уже
   установленные ранее модули не удаляются.
 
@@ -33,8 +30,8 @@
 
 .PARAMETER Preset
   Base        - только база.
-  Recommended - база + модули 1-4 (без ComfyUI).
-  Full        - база + все модули, включая ComfyUI.
+  Recommended - только база (как Base).
+  Full        - база + ComfyUI.
 
 .PARAMETER NonInteractive
   Не задавать вопросов (если модули не указаны, используется Recommended).
@@ -44,10 +41,6 @@
 
 .PARAMETER SkipModelDownload
   Не скачивать большой файл модуля ComfyUI: Flux.1 Schnell.
-
-.PARAMETER InstallOfficeLibs
-  Ставить библиотеки Python для .exe, презентаций, Word, Excel, PDF и графиков (вместе с модулем Build Tools).
-  По умолчанию $true. Чтобы пропустить: -InstallOfficeLibs:$false
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\install.ps1
@@ -59,7 +52,6 @@
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Preset Full -NonInteractive
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithBuildTools -WithVoice -NonInteractive
 
 .EXAMPLE
   # позже добавить только ComfyUI
@@ -68,8 +60,6 @@
 .EXAMPLE
   # добавить экспериментальный модуль КОМПАС-3D (kompas-mcp)
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithKompas -NonInteractive
-  # добавить гибридный Pipe (облако + локальная модель)
-  powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithHybridPipe -NonInteractive
   # добавить модуль «Голосовой бот (Discord / VB-Cable / Soundpad)» (старое имя флага -WithSoundpad тоже работает)
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithVoiceBot -NonInteractive
   # добавить модуль «Голосовое управление ПК»
@@ -81,22 +71,16 @@ param(
     [string]$Root = 'C:\AI',
     [ValidateSet('Base', 'Recommended', 'Full')]
     [string]$Preset,
-    [switch]$WithBuildTools,
-    [switch]$WithBrowserMedia,
-    [Alias('WithVoiceServer')]
-    [switch]$WithVoice,
     [switch]$WithVisionModel,   # устарел: зрение уже встроено в Basalt (--vision dynamic); параметр ничего не делает
     [switch]$WithComfyUI,
     [switch]$WithKompas,        # экспериментальный модуль КОМПАС-3D (kompas-mcp, порт 8088), выключен по умолчанию
-    [switch]$WithHybridPipe,    # модуль 6: гибридный Pipe «облако + локальная модель» для Open WebUI, выключен по умолчанию
     [switch]$WithColabMCP,      # модуль 9: Google Colab (colab-mcp, порт 8091), выключен по умолчанию
     [Alias('WithSoundpad')]
     [switch]$WithVoiceBot,      # модуль 7: Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089), выключен по умолчанию. -WithSoundpad оставлен как псевдоним
     [switch]$WithPCVoiceControl, # модуль 8: голосовое управление ПК (pc-voice-control, порт 8090), выключен по умолчанию
     [switch]$NonInteractive,
     [switch]$SkipDownloads,
-    [switch]$SkipModelDownload,
-    [bool]$InstallOfficeLibs = $true
+    [switch]$SkipModelDownload
 )
 
 $ErrorActionPreference = 'Stop'
@@ -121,7 +105,7 @@ if (-not (Test-Path $FilesDir)) {
 }
 
 # ================================================================ Выбор модулей
-$sel = [ordered]@{ Build = $false; Browser = $false; Voice = $false; Comfy = $false; Kompas = $false; Hybrid = $false; Soundpad = $false; PCVoice = $false; Colab = $false }
+$sel = [ordered]@{ Comfy = $false; Kompas = $false; Soundpad = $false; PCVoice = $false; Colab = $false }
 
 function Read-YesNo([string]$Question, [bool]$Default) {
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
@@ -136,9 +120,9 @@ function Read-YesNo([string]$Question, [bool]$Default) {
 
 function Set-Preset([string]$p) {
     switch ($p) {
-        'Base'        { $sel.Build = $false; $sel.Browser = $false; $sel.Voice = $false; $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
-        'Recommended' { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $false; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
-        'Full'        { $sel.Build = $true;  $sel.Browser = $true;  $sel.Voice = $true;  $sel.Comfy = $true; $sel.Kompas = $false; $sel.Hybrid = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
+        'Base'        { $sel.Comfy = $false; $sel.Kompas = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
+        'Recommended' { $sel.Comfy = $false; $sel.Kompas = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
+        'Full'        { $sel.Comfy = $true;  $sel.Kompas = $false; $sel.Soundpad = $false; $sel.PCVoice = $false; $sel.Colab = $false }
     }
 }
 
@@ -148,7 +132,7 @@ function Show-ModuleMenu {
     Write-Host "Goose Desktop 1.64.0 с локальным голосом, скиллы, aria2, Start-AI.bat / Stop-AI.bat." -ForegroundColor Cyan
     Write-Host ""
     Write-Host "  1. База            - Goose Desktop и локальные модели, без дополнительных модулей"
-    Write-Host "  2. Рекомендуемая   - база + инструменты, браузер и медиа, голос (БЕЗ ComfyUI)"
+    Write-Host "  2. Рекомендуемая   - база: Goose Desktop с локальным голосом, без ComfyUI"
     Write-Host "  3. Полная          - всё, включая ComfyUI для генерации картинок (+20-25 ГБ)"
     Write-Host "  4. Выбрать модули вручную"
     Write-Host ""
@@ -165,31 +149,21 @@ function Show-ModuleMenu {
             $script:manualModules = $true
             Write-Host ""
             Write-Host "  Отвечайте Y (да) или N (нет). Enter - ответ по умолчанию."
-            $sel.Build   = Read-YesNo "Модуль 1 - Build Tools: файлы в Projects, сборка .exe, сайты, презентации/Word/Excel/PDF (порт 8086, ~0,3 ГБ)?" $true
-            $sel.Browser = Read-YesNo "Модуль 2 - Браузер и медиа: открывать сайты, скриншоты, ffmpeg, yt-dlp, расшифровка аудио/видео (~1,5 ГБ; включает модуль 1)?" $true
-            $sel.Voice   = Read-YesNo "Модуль 3 - Локальный голос: озвучка на русском (Piper: dmitri, irina) и распознавание речи (порт 8087, ~1 ГБ, работает на процессоре)?" $true
             $sel.Comfy   = Read-YesNo "Модуль 4 - ComfyUI + Flux.1 Schnell: генерация картинок из чата (~20-25 ГБ, рекомендуется 16 ГБ видеопамяти)?" $false
             $sel.Kompas  = Read-YesNo "Модуль 5 - КОМПАС-3D (kompas-mcp, ЭКСПЕРИМЕНТАЛЬНО): управление КОМПАС-3D из чата (порт 8088, нужен установленный КОМПАС-3D)?" $false
-            $sel.Hybrid  = Read-YesNo "Модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI, меньше 1 МБ, нужен облачный API-ключ)?" $false
             $sel.Soundpad = Read-YesNo "Модуль 7 - Голосовой бот (Discord / VB-Cable / Soundpad): голосовой собеседник для Discord и игр, отвечает голосом Silero (~1,5 ГБ с PyTorch и моделью Silero)?" $false
             $sel.PCVoice = Read-YesNo "Модуль 8 - Голосовое управление ПК: открывать программы, менять громкость, смотреть экран по голосовой команде (порт 8090, ~1,5 ГБ, своё окружение Python)?" $false
         }
     }
 }
 
-$anyFlag = $WithBuildTools -or $WithBrowserMedia -or $WithVoice -or $WithComfyUI -or $WithKompas -or $WithHybridPipe -or $WithVoiceBot -or $WithPCVoiceControl -or $WithColabMCP
+$anyFlag = $WithComfyUI -or $WithKompas -or $WithVoiceBot -or $WithPCVoiceControl -or $WithColabMCP
 if ($Preset) {
     Set-Preset $Preset
     if ($anyFlag) {
-        if ($WithBuildTools)   { $sel.Build = $true }
-        if ($WithBrowserMedia) { $sel.Browser = $true }
-        if ($WithVoice)        { $sel.Voice = $true }
         if ($WithComfyUI)      { $sel.Comfy = $true }
     }
 } elseif ($anyFlag) {
-    if ($WithBuildTools)   { $sel.Build = $true }
-    if ($WithBrowserMedia) { $sel.Browser = $true }
-    if ($WithVoice)        { $sel.Voice = $true }
     if ($WithComfyUI)      { $sel.Comfy = $true }
 } elseif ($NonInteractive) {
     Set-Preset 'Recommended'
@@ -207,12 +181,7 @@ if ($menuShown -and -not $script:manualModules -and -not $WithKompas -and -not $
     Write-Host ""
     $sel.Kompas = Read-YesNo "Дополнительно: модуль 5 - КОМПАС-3D (kompas-mcp, ЭКСПЕРИМЕНТАЛЬНО, порт 8088, нужен установленный КОМПАС-3D)?" $false
 }
-# Гибридный Pipe, как и КОМПАС-3D, ставится только по явному выбору.
-if ($WithHybridPipe) { $sel.Hybrid = $true }
-if ($menuShown -and -not $script:manualModules -and -not $WithHybridPipe -and -not $NonInteractive) {
-    $sel.Hybrid = Read-YesNo "Дополнительно: модуль 6 - Гибрид: облако + локальная модель (Pipe для Open WebUI, меньше 1 МБ, нужен облачный API-ключ)?" $false
-}
-# Голосовой бот, как КОМПАС-3D и гибридный Pipe, ставится только по явному выбору.
+# Голосовой бот, как и КОМПАС-3D, ставится только по явному выбору.
 # -WithSoundpad - старое имя того же флага (псевдоним -WithVoiceBot).
 if ($WithVoiceBot) { $sel.Soundpad = $true }
 if ($menuShown -and -not $script:manualModules -and -not $WithVoiceBot -and -not $NonInteractive) {
@@ -228,34 +197,22 @@ if ($WithColabMCP) { $sel.Colab = $true }
 if ($menuShown -and -not $script:manualModules -and -not $WithColabMCP -and -not $NonInteractive) {
     $sel.Colab = Read-YesNo "Дополнительно: модуль 9 - Google Colab (colab-mcp): работа с блокнотами Colab из Goose (порт 8091)?" $false
 }
-if ($sel.Browser) { $sel.Build = $true }   # браузер и медиа - это дополнительные инструменты build-mcp
-
 # Модули, установленные раньше, не отключаем при повторном запуске
 $prev = [ordered]@{
-    Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
-    Browser = (Test-Path "$Root\Tools\build-mcp\.browser-media")
-    Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
     Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
     Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
-    Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
     Soundpad = (Test-Path "$Root\Tools\soundpad-tool\server.py")
     PCVoice  = (Test-Path "$Root\Tools\pc-voice-control\server.py")
     Colab    = (Test-Path "$Root\Tools\colab-mcp\http_server.py")
 }
 $eff = [ordered]@{}
 foreach ($k in @($sel.Keys)) { $eff[$k] = [bool]($sel[$k] -or $prev[$k]) }
-if ($eff.Browser) { $eff.Build = $true }
-
 function YesNo([bool]$b) { if ($b) { 'да' } else { 'нет' } }
 Write-Host ""
 Write-Host "Будет установлено:" -ForegroundColor Cyan
 Write-Host "  База (всегда)                     да"
-Write-Host ("  1. Build Tools (порт 8086)        " + (YesNo $sel.Build))
-Write-Host ("  2. Браузер и медиа                " + (YesNo $sel.Browser))
-Write-Host ("  3. Локальный голос (порт 8087)    " + (YesNo $sel.Voice))
 Write-Host ("  4. ComfyUI + Flux.1 Schnell       " + (YesNo $sel.Comfy))
 Write-Host ("  5. КОМПАС-3D (экспериментально)   " + (YesNo $sel.Kompas))
-Write-Host ("  6. Гибрид: облако + локальная     " + (YesNo $sel.Hybrid))
 Write-Host ("  7. Голосовой бот (Discord / VB-Cable / Soundpad) (порт 8089) " + (YesNo $sel.Soundpad))
 Write-Host ("  8. Голосовое управление ПК (порт 8090) " + (YesNo $sel.PCVoice))
 Write-Host ("  9. Google Colab (порт 8091)        " + (YesNo $sel.Colab))
@@ -307,9 +264,6 @@ try {
     $freeGb = $drv.AvailableFreeSpace / 1GB
     Info ("Свободно на диске {0} {1:N1} ГБ" -f $drv.Name, $freeGb)
     $needGb = 10
-    if ($eff.Build)   { $needGb += 1 }
-    if ($eff.Browser) { $needGb += 2 }
-    if ($eff.Voice)   { $needGb += 1 }
     if ($eff.Comfy -and -not $prev.Comfy) { $needGb += 25 }
     $haveModel = $false
     foreach ($d in @("$Root\Models\Basalt", "$Root\Models\GGUF")) {
@@ -347,12 +301,8 @@ $dirs = @(
     "$Root\Tools\aria2",
     "$Root\Projects"
 )
-if ($eff.Build)   { $dirs += "$Root\Tools\build-mcp" }
-if ($eff.Browser) { $dirs += "$Root\Tools\media" }
-if ($eff.Voice)   { $dirs += "$Root\Tools\voice-server\voices" }
 if ($eff.Comfy)   { $dirs += "$Root\Tools\ComfyUI" }
 if ($eff.Kompas)  { $dirs += "$Root\Tools\kompas-mcp" }
-if ($eff.Hybrid)  { $dirs += "$Root\Tools\hybrid-pipe" }
 if ($eff.Soundpad) { $dirs += "$Root\Tools\soundpad-tool" }
 if ($eff.PCVoice) { $dirs += "$Root\Tools\pc-voice-control" }
 if ($eff.Colab)   { $dirs += "$Root\Tools\colab-mcp" }
@@ -367,20 +317,6 @@ foreach ($f in 'Start-AI.bat', 'Stop-AI.bat', 'Refresh-Models.bat') {
 }
 Copy-Item -LiteralPath "$FilesDir\Router\sync-models.ps1" -Destination "$Root\Router\sync-models.ps1" -Force
 Ok "$Root\Router\sync-models.ps1"
-
-if ($eff.Build) {
-    New-Item -ItemType Directory -Force -Path "$Root\Tools\build-mcp" | Out-Null
-    foreach ($f in 'server.py', 'requirements.txt', 'requirements-browser-media.txt') {
-        Copy-Item -LiteralPath "$FilesDir\Tools\build-mcp\$f" -Destination "$Root\Tools\build-mcp\$f" -Force
-    }
-    Ok "$Root\Tools\build-mcp\server.py"
-}
-if ($eff.Voice) {
-    foreach ($f in 'server.py', 'requirements.txt') {
-        Copy-Item -LiteralPath "$FilesDir\Tools\voice-server\$f" -Destination "$Root\Tools\voice-server\$f" -Force
-    }
-    Ok "$Root\Tools\voice-server\server.py"
-}
 
 # ---------------------------------------------------------------- 3. Проверки
 Step "Проверяю программы, которые должны быть установлены заранее"
@@ -397,7 +333,7 @@ foreach ($c in 'py', 'python', 'python3') {
         }
     } catch { }
 }
-if ($pyExe) { Ok "Python: $pyExe" } else { Warn "Python 3.10+ не найден. Модули на Python (инструменты, голос) не будут установлены. Установите Python (README, Шаг 1) и запустите install.ps1 снова." }
+if ($pyExe) { Ok "Python: $pyExe" } else { Warn "Python 3.10+ не найден. Голосовой мост и модули на Python не будут установлены. Установите Python (README, Шаг 1) и запустите install.ps1 снова." }
 
 # ---------------------------------------------------------------- 4. Загрузки
 $dlDir = Join-Path $Root 'Tools\_downloads'
@@ -754,7 +690,7 @@ try {
     Warn "Не удалось настроить goose-voice: $($_.Exception.Message)"
 }
 
-# --- патч интерфейса: Live Voice, автозапуск llama-swap, кнопка «Выгрузить LLM» ---
+# --- патч интерфейса v3: панель Live Voice, статус LLM, «Перенос», «Выгрузить LLM», лимит контекста ---
 $node = Get-Command node.exe -ErrorAction SilentlyContinue
 if (-not $node -and (Test-Path "$env:ProgramFiles\nodejs\node.exe")) { $node = Get-Item "$env:ProgramFiles\nodejs\node.exe" }
 if (-not (Test-Path -LiteralPath $gooseExe)) {
@@ -764,28 +700,35 @@ if (-not (Test-Path -LiteralPath $gooseExe)) {
 } else {
     $nodePath = if ($node.Source) { $node.Source } else { $node.FullName }
     $asar = Join-Path $gooseDir 'resources\app.asar'
-    $already = $false
+    # Патч v3 всегда собирается из оригинальной резервной копии, поэтому повторный запуск
+    # безопасен и обновляет прежний патч Live Voice до v3.
+    $v3Marker = 'goose-lv-handoff-btn'
+    $isV3 = $false
     if (Test-Path -LiteralPath $asar) {
         $txt = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($asar))
-        $already = $txt.Contains('goose-unload-llm-btn')
+        $isV3 = $txt.Contains($v3Marker)
     }
-    if ($already) {
-        Ok "Интерфейс Goose уже пропатчен"
+    $bak = "$asar.bak-before-livevoice"
+    if ($isV3) {
+        Ok "Интерфейс Goose уже пропатчен (v3)"
         $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         try { & $nodePath "$voiceDir\scripts\disable_asar_fuse.js" 2>&1 | ForEach-Object { Info "$_" } } catch { }
         $ErrorActionPreference = $prevEap
+    } elseif ((Test-Path -LiteralPath $asar) -and -not (Test-Path -LiteralPath $bak) -and $txt.Contains('goose-unload-llm-btn')) {
+        Warn "Goose уже пропатчен прежней версией, но резервной копии $bak нет. Патч v3 собирается только из оригинального app.asar."
+        Warn "Переустановите Goose Desktop 1.64.0 и запустите установщик ещё раз."
     } else {
         Get-Process -Name Goose -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         try {
             $env:GOOSE_DIR = $gooseDir
-            & $nodePath "$voiceDir\scripts\patch_goose_live_voice.js" 2>&1 | ForEach-Object { Info "$_" }
+            & $nodePath "$voiceDir\scripts\patch_goose_live_voice.js" --install 2>&1 | ForEach-Object { Info "$_" }
             $code = $LASTEXITCODE
         } catch { $code = 1; Warn $_.Exception.Message }
         finally { Remove-Item Env:\GOOSE_DIR -ErrorAction SilentlyContinue }
         $ErrorActionPreference = $prevEap
         $txt = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($asar))
-        if ($code -eq 0 -and $txt.Contains('goose-unload-llm-btn')) { Ok "Патч Goose применён: Live Voice, автозапуск llama-swap, кнопка «Выгрузить LLM»" }
+        if ($code -eq 0 -and $txt.Contains($v3Marker)) { Ok "Патч Goose v3 применён: панель Live Voice, статус LLM, «Перенос», «Выгрузить LLM», лимит контекста" }
         else { Warn "Патч Goose не применился. Он рассчитан на официальный Goose Desktop 1.64.0. Подробности выше." }
     }
     if ($Root -ne 'C:\AI') {
@@ -858,108 +801,6 @@ try {
     }
 } catch {
     Warn "Не удалось разложить настройки Goose: $($_.Exception.Message)"
-}
-
-# ---------------------------------------------------------------- 5. Модуль 1: Build Tools
-if ($sel.Build -or ($prev.Build -and -not (Test-Path "$Root\Tools\build-mcp\server.py"))) {
-    Step "Модуль 1 - Build Tools: сервер инструментов (порт 8086)"
-    try {
-        $venvPy = New-PyVenv "$Root\Tools\build-mcp"
-        Install-PyPackages $venvPy @('-r', "$Root\Tools\build-mcp\requirements.txt")
-        Ok "Сервер инструментов готов ($venvPy)"
-    } catch {
-        Warn "Не удалось настроить сервер инструментов: $($_.Exception.Message)"
-    }
-
-    if ($InstallOfficeLibs -and $pyExe) {
-        Step "Библиотеки Python для .exe, презентаций, Word, Excel, PDF и графиков"
-        try {
-            & $pyExe -m pip install --disable-pip-version-check pyinstaller python-pptx python-docx openpyxl reportlab pillow matplotlib
-            if ($LASTEXITCODE -ne 0) { throw "pip install завершился с ошибкой" }
-            Ok "Библиотеки установлены"
-        } catch {
-            Warn "Не удалось поставить библиотеки: $($_.Exception.Message)"
-            Warn "Попробуйте вручную: python -m pip install pyinstaller python-pptx python-docx openpyxl reportlab pillow matplotlib"
-        }
-    }
-} elseif ($prev.Build) {
-    Step "Модуль 1 - Build Tools: уже установлен, оставляю как есть"
-}
-
-# ---------------------------------------------------------------- 6. Модуль 2: браузер и медиа
-function Install-MediaTools {
-    $mediaDir = "$Root\Tools\media"
-    New-Item -ItemType Directory -Force -Path $mediaDir | Out-Null
-    if (Test-Path "$mediaDir\ffmpeg.exe") { Ok "ffmpeg уже есть" }
-    else {
-        try {
-            $zip = Join-Path $dlDir 'ffmpeg-win64-gpl.zip'
-            Get-File 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-9.1.zip' $zip
-            $tmp = Join-Path $dlDir 'ffmpeg'
-            if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-            Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
-            foreach ($exe in 'ffmpeg.exe', 'ffprobe.exe', 'ffplay.exe') {
-                $src = Get-ChildItem -Path $tmp -Filter $exe -Recurse | Select-Object -First 1
-                if ($src) { Copy-Item -LiteralPath $src.FullName -Destination $mediaDir -Force }
-            }
-            Remove-Item $tmp -Recurse -Force
-            if (Test-Path "$mediaDir\ffmpeg.exe") { Ok "ffmpeg установлен в $mediaDir" } else { throw "ffmpeg.exe не найден в архиве" }
-        } catch {
-            Warn "Не удалось установить ffmpeg: $($_.Exception.Message)"
-            Warn "Скачайте Windows-сборку ffmpeg (например, https://github.com/BtbN/FFmpeg-Builds/releases) и положите ffmpeg.exe и ffprobe.exe в $mediaDir"
-        }
-    }
-    if (Test-Path "$mediaDir\yt-dlp.exe") { Ok "yt-dlp уже есть" }
-    else {
-        try {
-            Get-File 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' "$mediaDir\yt-dlp.exe"
-            Ok "yt-dlp установлен в $mediaDir"
-        } catch {
-            Warn "Не удалось скачать yt-dlp: $($_.Exception.Message)"
-            Warn "Скачайте yt-dlp.exe со страницы https://github.com/yt-dlp/yt-dlp/releases и положите в $mediaDir"
-        }
-    }
-}
-
-if ($sel.Browser) {
-    Step "Модуль 2 - Браузер и медиа: ffmpeg, yt-dlp, Playwright (Chromium), faster-whisper"
-    Install-MediaTools
-    try {
-        $venvPy = New-PyVenv "$Root\Tools\build-mcp"
-        Install-PyPackages $venvPy @('-r', "$Root\Tools\build-mcp\requirements.txt")
-        Install-PyPackages $venvPy @('-r', "$Root\Tools\build-mcp\requirements-browser-media.txt")
-        Info "Скачиваю браузер Chromium для Playwright..."
-        & $venvPy -m playwright install chromium
-        if ($LASTEXITCODE -ne 0) { throw "playwright install chromium завершился с ошибкой" }
-        Set-Content -Path "$Root\Tools\build-mcp\.browser-media" -Value 'installed' -Encoding ASCII
-        Ok "Браузер и медиа готовы (инструменты browse_url, screenshot_url, transcribe_media)"
-    } catch {
-        Warn "Не удалось настроить браузер/расшифровку: $($_.Exception.Message)"
-    }
-} elseif ($prev.Browser) {
-    Step "Модуль 2 - Браузер и медиа: уже установлен, оставляю как есть"
-}
-
-# ---------------------------------------------------------------- 7. Модуль 3: голос
-if ($sel.Voice) {
-    Step "Модуль 3 - Локальный голос (порт 8087): Piper + faster-whisper"
-    if (-not (Test-Path "$Root\Tools\media\ffmpeg.exe")) { Install-MediaTools }
-    try {
-        $venvPy = New-PyVenv "$Root\Tools\voice-server"
-        Install-PyPackages $venvPy @('-r', "$Root\Tools\voice-server\requirements.txt")
-        $voices = "$Root\Tools\voice-server\voices"
-        New-Item -ItemType Directory -Force -Path $voices | Out-Null
-        foreach ($v in 'dmitri', 'irina') {
-            $base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/$v/medium/ru_RU-$v-medium.onnx"
-            [void](Get-BigFile $base $voices "ru_RU-$v-medium.onnx" 1000000)
-            [void](Get-BigFile "$base.json" $voices "ru_RU-$v-medium.onnx.json" 100)
-        }
-        Ok "Голосовой сервер готов ($venvPy). Модель распознавания речи скачается при первом использовании."
-    } catch {
-        Warn "Не удалось настроить голосовой сервер: $($_.Exception.Message)"
-    }
-} elseif ($prev.Voice) {
-    Step "Модуль 3 - Локальный голос: уже установлен, оставляю как есть"
 }
 
 # ---------------------------------------------------------------- 8. Модуль 4: ComfyUI
@@ -1111,25 +952,6 @@ if ($sel.Kompas -or $prev.Kompas) {
     }
 }
 
-
-# ---------------------------------------------------------------- 9a. Модуль 6: гибридный Pipe (облако + локальная модель)
-if ($sel.Hybrid -or $prev.Hybrid) {
-    $hd = "$Root\Tools\hybrid-pipe"
-    if ($sel.Hybrid) { Step "Модуль 6 - Гибрид: облако + локальная модель" }
-    else { Step "Модуль 6 - Гибрид: облако + локальная модель: уже установлен, обновляю файлы" }
-    try {
-        New-Item -ItemType Directory -Force -Path $hd | Out-Null
-        foreach ($f in 'hybrid_cloud_local_pipe.py', 'register_hybrid_pipe.py', 'Register-HybridPipe.ps1') {
-            $src = Join-Path $FilesDir "Tools\hybrid-pipe\$f"
-            if (-not (Test-Path -LiteralPath $src)) { throw "в репозитории нет files\Tools\hybrid-pipe\$f" }
-            Copy-Item -LiteralPath $src -Destination (Join-Path $hd $f) -Force
-        }
-        Ok "Скопировано в $hd"
-        Info "Этот модуль был сделан для Open WebUI. Файлы копируются, но в Goose он не подключается."
-    } catch {
-        Warn "Не удалось установить гибридный Pipe: $($_.Exception.Message)"
-    }
-}
 
 # ---------------------------------------------------------------- общие функции голосовых модулей (7 и 8)
 # PyTorch для процессора: Silero работает на CPU, версия с CUDA не нужна и весит в несколько раз больше.
@@ -1292,12 +1114,8 @@ if ($sel.Colab -or $prev.Colab) {
 }
 
 # пересчитываем, что реально установлено (могло не установиться из-за ошибки)
-$eff.Build   = (Test-Path "$Root\Tools\build-mcp\.venv\Scripts\python.exe")
-$eff.Browser = ($eff.Build -and (Test-Path "$Root\Tools\build-mcp\.browser-media"))
-$eff.Voice   = (Test-Path "$Root\Tools\voice-server\.venv\Scripts\python.exe")
 $eff.Comfy   = ((Test-Path "$Root\Tools\ComfyUI\.venv\Scripts\python.exe") -and (Test-Path "$Root\Tools\ComfyUI\main.py"))
 $eff.Kompas  = ((Test-Path "$Root\Tools\kompas-mcp\.venv\Scripts\mcpo.exe") -and (Test-Path "$Root\Tools\kompas-mcp\server.py"))
-$eff.Hybrid  = (Test-Path "$Root\Tools\hybrid-pipe\hybrid_cloud_local_pipe.py")
 $eff.Soundpad = (Test-Path "$Root\Tools\soundpad-tool\server.py")
 $eff.PCVoice = ((Test-Path "$Root\Tools\pc-voice-control\server.py") -and (Test-Path "$Root\Tools\pc-voice-control\.venv\Scripts\python.exe"))
 $eff.Colab   = ((Test-Path "$Root\Tools\colab-mcp\http_server.py") -and (Test-Path "$Root\Tools\colab-mcp\.venv\Scripts\python.exe"))
@@ -1406,12 +1224,8 @@ Write-Host "==================================================" -ForegroundColor
 Write-Host ""
 Write-Host "Установленные модули:" -ForegroundColor Cyan
 Write-Host "  База: Goose Desktop 1.64.0, llama-swap, Basalt, llama-server, голосовой мост"
-if ($eff.Build)   { Write-Host "  1. Build Tools (порт 8086)" }
-if ($eff.Browser) { Write-Host "  2. Браузер и медиа (Playwright, ffmpeg, yt-dlp, faster-whisper)" }
-if ($eff.Voice)   { Write-Host "  3. Локальный голос (порт 8087)" }
 if ($eff.Comfy)   { Write-Host "  4. ComfyUI + Flux.1 Schnell (порт 8188)" }
 if ($eff.Kompas)  { Write-Host "  5. КОМПАС-3D (kompas-mcp, экспериментально, порт 8088)" }
-if ($eff.Hybrid)  { Write-Host "  6. Гибрид: облако + локальная модель (файлы скопированы, в Goose не подключается)" }
 if ($eff.Soundpad) { Write-Host "  7. Голосовой бот (Discord / VB-Cable / Soundpad) (soundpad-tool, порт 8089)" }
 if ($eff.PCVoice) { Write-Host "  8. Голосовое управление ПК (pc-voice-control, порт 8090)" }
 if ($eff.Colab)   { Write-Host "  9. Google Colab (colab-mcp, порт 8091)" }
